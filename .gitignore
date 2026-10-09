@@ -1,0 +1,27 @@
+# UE generated folders
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+
+Plugins/**/Binaries/
+Plugins/**/Intermediate/
+Plugins/**/Saved/
+Plugins/**/DerivedDataCache/
+
+Build/*/
+!Build/**/*.ico
+!Build/**/*.png
+
+.vs/
+.idea/
+.vscode/
+*.sln
+*.suo
+*.VC.db
+*.VC.opendb
+*.xcodeproj
+*.xcworkspace
+
+.DS_Store
+Thumbs.db
