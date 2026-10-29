@@ -1,0 +1,107 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "StaffCombatComponent.generated.h"
+
+class ASetCharacter;
+class UAnimMontage;
+class UAnimSequenceBase;
+class UEnhancedInputComponent;
+class UInputAction;
+
+USTRUCT(BlueprintType)
+struct FStaffComboStep
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Animation")
+	TObjectPtr<UAnimSequenceBase> Animation;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Timing", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float HitOpen = 0.25f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Timing", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float HitClose = 0.6f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Damage", meta = (ClampMin = "0.0"))
+	float Damage = 20.f;
+
+};
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FStaffHitEvent, AActor*, Target, int32, ComboHit, float, Damage);
+
+UCLASS(ClassGroup = (Combat), meta = (BlueprintSpawnableComponent))
+class PROJECTEGYPT_API UStaffCombatComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UStaffCombatComponent();
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+	void BindInput(UEnhancedInputComponent* Input);
+	void SetMovementIntent(bool bWantsToMove);
+
+	UFUNCTION(BlueprintCallable, Category = "Staff Combat")
+	void Attack();
+
+	UFUNCTION(BlueprintCallable, Category = "Staff Combat")
+	void CancelAttack();
+
+	UFUNCTION(BlueprintPure, Category = "Staff Combat")
+	bool IsAttacking() const { return ComboHit > 0; }
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	TObjectPtr<UInputAction> AttackAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combo")
+	TArray<FStaffComboStep> Combo;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combo")
+	FName AnimationSlot = TEXT("DefaultSlot");
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combo", meta = (ClampMin = "0.0"))
+	float AnimationBlendTime = 0.08f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combo", meta = (ClampMin = "0.0", Units = "s"))
+	float ComboGracePeriod = 1.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hits", meta = (ClampMin = "0.1", Units = "cm"))
+	float HitRadius = 4.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hits")
+	FName DamageableTargetTag = TEXT("LockOnTarget");
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Debug")
+	bool bShowCombatDebug = true;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Combo")
+	int32 ComboHit = 0;
+
+	UPROPERTY(BlueprintAssignable, Category = "Hits")
+	FStaffHitEvent OnStaffHit;
+
+private:
+	bool StartStep(int32 StepIndex);
+	float GetStepProgress() const;
+	void FinishCombo(bool bStopAnimation, bool bAllowContinuation = false);
+	void TraceStaffHits(bool bFirstActiveFrame);
+	void ProcessHit(const FHitResult& Hit);
+
+	UPROPERTY(Transient)
+	TObjectPtr<ASetCharacter> Character;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimMontage> ActiveMontage;
+
+	bool bNextHitBuffered = false;
+	bool bHitWindowWasActive = false;
+	bool bHasMovementIntent = false;
+	int32 NextComboStep = INDEX_NONE;
+	double ComboExpiresAt = 0.0;
+	FVector PreviousStaffBase = FVector::ZeroVector;
+	FVector PreviousStaffTip = FVector::ZeroVector;
+	TSet<TWeakObjectPtr<AActor>> HitTargets;
+};
