@@ -1,0 +1,267 @@
+#include "StaffCombatComponent.h"
+
+#include "SetCharacter.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimSequenceBase.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "DrawDebugHelpers.h"
+#include "Engine/Engine.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
+#include "EnhancedInputComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/DamageType.h"
+#include "Kismet/GameplayStatics.h"
+
+UStaffCombatComponent::UStaffCombatComponent()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.bStartWithTickEnabled = false;
+	PrimaryComponentTick.TickGroup = TG_PostPhysics;
+	Combo.SetNum(3);
+	Combo[2].Damage = 30.f;
+}
+
+void UStaffCombatComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	Character = Cast<ASetCharacter>(GetOwner());
+	if (Character)
+	{
+		AddTickPrerequisiteComponent(Character->GetMesh());
+	}
+}
+
+void UStaffCombatComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	CancelAttack();
+	Super::EndPlay(EndPlayReason);
+}
+
+void UStaffCombatComponent::BindInput(UEnhancedInputComponent* Input)
+{
+	if (Input && AttackAction)
+	{
+		Input->BindAction(AttackAction, ETriggerEvent::Started, this, &UStaffCombatComponent::Attack);
+	}
+}
+
+void UStaffCombatComponent::Attack()
+{
+	if (!IsValid(Character))
+	{
+		return;
+	}
+	if (IsAttacking())
+	{
+		if (ComboHit < Combo.Num())
+		{
+			bNextHitBuffered = true;
+		}
+		return;
+	}
+	if (!Character->CanStartStaffAttack() || Combo.IsEmpty())
+	{
+		return;
+	}
+
+	Character->PrepareForStaffAttack();
+	const bool bCanContinue = Combo.IsValidIndex(NextComboStep) && GetWorld()->GetTimeSeconds() <= ComboExpiresAt;
+	const int32 StepIndex = bCanContinue ? NextComboStep : 0;
+	NextComboStep = INDEX_NONE;
+	if (StartStep(StepIndex))
+	{
+		Character->RefreshMovementFacing();
+		SetComponentTickEnabled(true);
+	}
+}
+
+void UStaffCombatComponent::SetMovementIntent(bool bWantsToMove)
+{
+	bHasMovementIntent = bWantsToMove;
+	if (bWantsToMove && !IsAttacking())
+	{
+		NextComboStep = INDEX_NONE;
+		ComboExpiresAt = 0.0;
+	}
+}
+
+bool UStaffCombatComponent::StartStep(int32 StepIndex)
+{
+	UAnimInstance* Anim = Character->GetMesh()->GetAnimInstance();
+	if (!Anim || !Combo.IsValidIndex(StepIndex) || !Combo[StepIndex].Animation)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Assign all three staff animations on the Staff Combat component."));
+		return false;
+	}
+	const FStaffComboStep& Step = Combo[StepIndex];
+	Anim->SetRootMotionMode(ERootMotionMode::RootMotionFromMontagesOnly);
+	UAnimMontage* Montage = Anim->PlaySlotAnimationAsDynamicMontage(Step.Animation, AnimationSlot,
+		AnimationBlendTime, AnimationBlendTime, 1.f, 1);
+	if (!Montage)
+	{
+		UE_LOG(LogTemp, Error, TEXT("Could not play staff combo hit %d."), StepIndex + 1);
+		return false;
+	}
+	ActiveMontage = Montage;
+	ComboHit = StepIndex + 1;
+	bNextHitBuffered = false;
+	bHitWindowWasActive = false;
+	HitTargets.Reset();
+	Character->ConsumeMovementInputVector();
+	Character->GetCharacterMovement()->StopMovementImmediately();
+	if (bShowCombatDebug && GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(7141, 0.8f, FColor::Cyan,
+			FString::Printf(TEXT("Staff combo: %d / %d"), ComboHit, Combo.Num()));
+	}
+	return true;
+}
+
+float UStaffCombatComponent::GetStepProgress() const
+{
+	if (!IsValid(Character) || !ActiveMontage || !Combo.IsValidIndex(ComboHit - 1))
+	{
+		return 0.f;
+	}
+	const UAnimInstance* Anim = Character->GetMesh()->GetAnimInstance();
+	const float Length = Combo[ComboHit - 1].Animation->GetPlayLength();
+	return Anim && Length > UE_SMALL_NUMBER ? Anim->Montage_GetPosition(ActiveMontage) / Length : 0.f;
+}
+
+void UStaffCombatComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	if (!IsAttacking() || !IsValid(Character))
+	{
+		return;
+	}
+	UAnimInstance* Anim = Character->GetMesh()->GetAnimInstance();
+	if (!Anim || !ActiveMontage || !Anim->Montage_IsActive(ActiveMontage))
+	{
+		if (Anim && !bHasMovementIntent && bNextHitBuffered && Combo.IsValidIndex(ComboHit) && StartStep(ComboHit))
+		{
+			return;
+		}
+		FinishCombo(false, Anim != nullptr && !bHasMovementIntent);
+		return;
+	}
+	const FStaffComboStep& Step = Combo[ComboHit - 1];
+	const float Progress = GetStepProgress();
+	const bool bHitActive = Progress >= Step.HitOpen && Progress <= Step.HitClose;
+	if (bHitActive)
+	{
+		TraceStaffHits(!bHitWindowWasActive);
+		if (!IsAttacking())
+		{
+			return;
+		}
+	}
+	bHitWindowWasActive = bHitActive;
+}
+
+void UStaffCombatComponent::FinishCombo(bool bStopAnimation, bool bAllowContinuation)
+{
+	if (!IsAttacking())
+	{
+		return;
+	}
+	if (IsValid(Character))
+	{
+		if (bStopAnimation && ActiveMontage)
+		{
+			if (UAnimInstance* Anim = Character->GetMesh()->GetAnimInstance())
+			{
+				Anim->Montage_Stop(0.f, ActiveMontage);
+			}
+		}
+	}
+	NextComboStep = bAllowContinuation && Combo.IsValidIndex(ComboHit) ? ComboHit : INDEX_NONE;
+	ComboExpiresAt = GetWorld()->GetTimeSeconds() + FMath::Max(0.f, ComboGracePeriod);
+	if (IsValid(Character))
+	{
+		Character->GetCharacterMovement()->StopMovementImmediately();
+	}
+	ComboHit = 0;
+	ActiveMontage = nullptr;
+	bNextHitBuffered = false;
+	bHitWindowWasActive = false;
+	HitTargets.Reset();
+	SetComponentTickEnabled(false);
+	if (IsValid(Character))
+	{
+		Character->RefreshMovementFacing();
+	}
+}
+
+void UStaffCombatComponent::CancelAttack()
+{
+	FinishCombo(true);
+	NextComboStep = INDEX_NONE;
+	ComboExpiresAt = 0.0;
+}
+
+void UStaffCombatComponent::TraceStaffHits(bool bFirstActiveFrame)
+{
+	const UStaticMeshComponent* Staff = Character->GetStaffMesh();
+	if (!Staff || !Staff->GetStaticMesh())
+	{
+		return;
+	}
+	const float HalfLength = Staff->GetStaticMesh()->GetBoundingBox().GetExtent().Z * FMath::Abs(Staff->GetComponentScale().Z);
+	const FVector Base = Staff->GetComponentLocation() - Staff->GetUpVector() * HalfLength;
+	const FVector Tip = Staff->GetComponentLocation() + Staff->GetUpVector() * HalfLength;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(StaffAttack), false, Character);
+	const FCollisionShape Shape = FCollisionShape::MakeSphere(FMath::Max(0.1f, HitRadius));
+	auto Sweep = [&](const FVector& Start, const FVector& End)
+	{
+		TArray<FHitResult> Hits;
+		GetWorld()->SweepMultiByChannel(Hits, Start, End, FQuat::Identity, ECC_Visibility, Shape, Params);
+		for (const FHitResult& Hit : Hits)
+		{
+			ProcessHit(Hit);
+		}
+	};
+	Sweep(Base, Tip);
+	if (!bFirstActiveFrame)
+	{
+		for (int32 Sample = 0; Sample <= 6; ++Sample)
+		{
+			const float Alpha = Sample / 6.f;
+			Sweep(FMath::Lerp(PreviousStaffBase, PreviousStaffTip, Alpha), FMath::Lerp(Base, Tip, Alpha));
+		}
+	}
+	PreviousStaffBase = Base;
+	PreviousStaffTip = Tip;
+	if (bShowCombatDebug)
+	{
+		DrawDebugLine(GetWorld(), Base, Tip, FColor::Orange, false, 0.08f, 0, 3.f);
+	}
+}
+
+void UStaffCombatComponent::ProcessHit(const FHitResult& Hit)
+{
+	AActor* Target = Hit.GetActor();
+	if (!IsAttacking() || !Combo.IsValidIndex(ComboHit - 1) ||
+		!IsValid(Target) || !Target->ActorHasTag(DamageableTargetTag) || HitTargets.Contains(Target))
+	{
+		return;
+	}
+	HitTargets.Add(Target);
+	const int32 HitNumber = ComboHit;
+	const float Damage = Combo[ComboHit - 1].Damage;
+	UGameplayStatics::ApplyPointDamage(Target, Damage, Character->GetActorForwardVector(), Hit,
+		Character->GetController(), Character, UDamageType::StaticClass());
+	OnStaffHit.Broadcast(Target, HitNumber, Damage);
+	if (bShowCombatDebug)
+	{
+		DrawDebugSphere(GetWorld(), Hit.ImpactPoint, 8.f, 12, FColor::Green, false, 0.3f);
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(7142, 1.f, FColor::Green,
+				FString::Printf(TEXT("Hit %d: %s (%.0f damage)"), HitNumber, *Target->GetName(), Damage));
+		}
+	}
+}

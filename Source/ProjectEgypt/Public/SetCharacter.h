@@ -1,0 +1,153 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Character.h"
+#include "Engine/TimerHandle.h"
+#include "SetCharacter.generated.h"
+
+class UCameraComponent;
+class UInputAction;
+class UInputMappingContext;
+class USpringArmComponent;
+class UStaticMeshComponent;
+class UStaffCombatComponent;
+struct FInputActionValue;
+
+UCLASS()
+class PROJECTEGYPT_API ASetCharacter : public ACharacter
+{
+	GENERATED_BODY()
+
+public:
+	ASetCharacter();
+	virtual void Tick(float DeltaTime) override;
+	virtual void UnPossessed() override;
+	bool CanStartStaffAttack() const;
+	void PrepareForStaffAttack();
+	void RefreshMovementFacing();
+	UStaticMeshComponent* GetStaffMesh() const { return Staff; }
+
+protected:
+	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
+	TObjectPtr<USpringArmComponent> CameraBoom;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
+	TObjectPtr<UCameraComponent> FollowCamera;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat")
+	TObjectPtr<UStaticMeshComponent> Staff;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat")
+	TObjectPtr<UStaffCombatComponent> StaffCombat;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	TObjectPtr<UInputMappingContext> DefaultMappingContext;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	TObjectPtr<UInputAction> MoveAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	TObjectPtr<UInputAction> LookAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	TObjectPtr<UInputAction> JumpAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input", meta = (DisplayName = "Dodge / Sprint Action"))
+	TObjectPtr<UInputAction> SprintAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	TObjectPtr<UInputAction> LockOnAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement", meta = (ClampMin = "1.0", UIMin = "1.0"))
+	float SprintSpeedMultiplier = 1.5f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement", meta = (ClampMin = "0.01", Units = "s"))
+	float SprintHoldThreshold = 0.2f;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Movement")
+	bool bIsSprinting = false;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement|Dodge", meta = (ClampMin = "1.0", Units = "cm"))
+	float DodgeDistance = 200.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement|Dodge", meta = (ClampMin = "0.05", Units = "s"))
+	float DodgeDuration = 0.2f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement|Dodge", meta = (ClampMin = "0.0", Units = "s"))
+	float DodgeRecoveryTime = 0.2f;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Movement|Dodge")
+	bool bIsDodging = false;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On")
+	FName LockOnTargetTag = TEXT("LockOnTarget");
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On", meta = (ClampMin = "1.0", Units = "cm"))
+	float LockOnRange = 1500.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On", meta = (ClampMin = "1.0", Units = "cm"))
+	float LockOnBreakDistance = 2000.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On", meta = (ClampMin = "0.0", Units = "s"))
+	float LockOnObstructionGraceTime = 0.75f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On", meta = (ClampMin = "0.1"))
+	float LockOnCameraInterpSpeed = 8.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On", meta = (ClampMin = "0.1"))
+	float LockOnTurnInterpSpeed = 12.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Target Switching", meta = (ClampMin = "1.0"))
+	float TargetSwitchMouseThreshold = 40.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Target Switching", meta = (ClampMin = "0.0", Units = "s"))
+	float TargetSwitchCooldown = 0.3f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Target Switching", meta = (ClampMin = "0.01", Units = "s"))
+	float TargetSwitchGestureResetTime = 0.2f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On")
+	bool bDrawLockOnMarker = true;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Lock On")
+	bool bIsLockedOn = false;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Lock On")
+	TWeakObjectPtr<AActor> LockOnTarget;
+
+private:
+	void Move(const FInputActionValue& Value);
+	void StopMoving();
+	void Look(const FInputActionValue& Value);
+	void DodgeSprintPressed();
+	void DodgeSprintReleased();
+	void StartSprinting();
+	void StopSprinting();
+	void TryJump();
+	void StartDodge();
+	void EndDodge();
+	void ToggleLockOn();
+	void ClearLockOn();
+	void UpdateLockOn(float DeltaTime);
+	void UpdateTargetSwitchInput();
+	AActor* FindLockOnTarget(int32 SwitchDirection = 0) const;
+	bool IsValidLockOnTarget(const AActor* Target) const;
+	bool HasLockOnLineOfSight(const AActor* Target) const;
+	FVector GetLockOnTargetPoint(const AActor* Target) const;
+
+	float WalkSpeedBeforeSprint = 0.f;
+	FVector DesiredMovementDirection = FVector::ZeroVector;
+	bool bDodgeSprintHeld = false;
+	FTimerHandle SprintHoldTimerHandle;
+	float NextDodgeAllowedTime = 0.f;
+	uint16 DodgeRootMotionSourceID = 0;
+	FTimerHandle DodgeTimerHandle;
+	float LockOnObstructedTime = 0.f;
+	float TargetSwitchMouseTravel = 0.f;
+	float LastTargetSwitchMouseDirection = 0.f;
+	double LastTargetSwitchMouseTime = 0.0;
+	double NextTargetSwitchTime = 0.0;
+	bool bTargetSwitchGestureConsumed = false;
+};
