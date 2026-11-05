@@ -50,12 +50,21 @@ protected:
 	// called when this controller takes control of a pawn
 	virtual void OnPossess(APawn* InPawn) override;
 
+	// called by the path following component when a MoveTo finishes, succeeds, fails or gets aborted
+	virtual void OnMoveCompleted(FAIRequestID RequestID, const FPathFollowingResult& Result) override;
+
 	// callback from the perception component whenever an actor enters or leaves our sight
 	UFUNCTION()
 	void HandleTargetPerceptionUpdated(AActor* Actor, FAIStimulus Stimulus);
 
 	// single place where the state changes
 	void SetAwareness(EEnemyAwareness NewAwareness);
+
+	// kicks off the movement that belongs to the state we just entered
+	void EnterAwarenessState(EEnemyAwareness NewAwareness);
+
+	// sets MaxWalkSpeed on the possessed character, does nothing if the pawn isn't a character
+	void SetMovementSpeed(float Speed);
 
 	// the sight sense settings, the perception component itself is inherited from AAIController
 	UPROPERTY(VisibleAnywhere, Category = "AI")
@@ -77,6 +86,23 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "AI|Sight")
 	float ForgetTime = 5.f;
 
+	// walk speed while chasing the player, below the player's walk speed (500) so the player can slowly get away, sprinting (750) loses it fast
+	UPROPERTY(EditDefaultsOnly, Category = "AI|Movement")
+	float ChaseSpeed = 400.f;
+
+	// walk speed while walking to the last known location, slower so it reads as cautious
+	UPROPERTY(EditDefaultsOnly, Category = "AI|Movement")
+	float SearchSpeed = 250.f;
+
+	// how close (in cm) the enemy gets to the player before it stops chasing
+	// TODO: make this the attack range
+	UPROPERTY(EditDefaultsOnly, Category = "AI|Movement")
+	float ChaseAcceptanceRadius = 100.f;
+
+	// how often (in seconds) the enemy turns to look in a new direction while searching
+	UPROPERTY(EditDefaultsOnly, Category = "AI|Search")
+	float LookAroundInterval = 1.5f;
+
 	// toggle the vision cone / last-known-location sphere, only exists in non-shipping builds.
 	UPROPERTY(EditDefaultsOnly, Category = "AI|Debug")
 	bool bDrawDebug = true;
@@ -90,6 +116,13 @@ private:
 	// where we last saw the player. updated every frame while Alerted, frozen once we lose sight.
 	FVector LastKnownTargetLocation = FVector::ZeroVector;
 
-	// timer for the Searching state, once it reaches ForgetTime enemys state goes back to Unaware.
+	// timer for the Searching state, starts once the enemy reaches the last known location.
+	// once it reaches ForgetTime enemys state goes back to Unaware.
 	float TimeSinceLostSight = 0.f;
+
+	// true once the enemy reached the last known location (or couldn't path there) and is looking around
+	bool bAtSearchLocation = false;
+
+	// countdown until the enemy picks a new direction to look at while searching
+	float TimeUntilNextLook = 0.f;
 };
