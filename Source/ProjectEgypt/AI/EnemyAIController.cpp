@@ -1,4 +1,5 @@
 #include "AI/EnemyAIController.h"
+#include "AI/EnemyCharacter.h"
 #include "ProjectEgypt.h"
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AISenseConfig_Sight.h"
@@ -46,6 +47,7 @@ void AEnemyAIController::OnPossess(APawn* InPawn)
 	// listen for events when something entered/left enemys sight
 	// AddUnique so re-possessing the same pawn doesn't bind the handler twice
 	PerceptionComponent->OnTargetPerceptionUpdated.AddUniqueDynamic(this, &AEnemyAIController::HandleTargetPerceptionUpdated);
+	EnterAwarenessState(Awareness);
 }
 
 void AEnemyAIController::HandleTargetPerceptionUpdated(AActor* Actor, FAIStimulus Stimulus)
@@ -126,8 +128,18 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 		}
 		break;
 
-	default:
-		// Unaware: nothing to do, we just wait for the perception callback.
+	case EEnemyAwareness::Unaware:
+		// waiting at a patrol point, count down then walk to the next one
+		// walking itself needs nothing here, OnMoveCompleted starts the wait on arrival
+		if (bWaitingAtPatrolPoint)
+		{
+			TimeUntilNextPatrolMove -= DeltaSeconds;
+			if (TimeUntilNextPatrolMove <= 0.f) 
+			{
+				bWaitingAtPatrolPoint = false;
+				MoveToCurrentPatrolPoint();
+			}
+		}		
 		break;
 	}
 
@@ -209,9 +221,10 @@ void AEnemyAIController::EnterAwarenessState(EEnemyAwareness NewAwareness)
 		break;
 	}
 
-	default:
-		// Unaware: stand still until something shows up, patrolling will go here later
-		StopMovement();
+	case EEnemyAwareness::Unaware:
+		// Unaware: patrol between points, if any exist, otherwise stand still
+		bWaitingAtPatrolPoint = false;
+		MoveToCurrentPatrolPoint();
 		break;
 	}
 }
@@ -226,6 +239,12 @@ void AEnemyAIController::OnMoveCompleted(FAIRequestID RequestID, const FPathFoll
 		// reached the spot, or got blocked on the way, either way start looking around from here
 		bAtSearchLocation = true;
 	}
+	else if (Awareness == EEnemyAwareness::Unaware && Result.Code != EPathFollowingResult::Aborted) 
+	{
+		CurrentPatrolIndex++;
+		TimeUntilNextPatrolMove = PatrolWaitTime;
+		bWaitingAtPatrolPoint = true;
+	}
 }
 
 void AEnemyAIController::SetMovementSpeed(float Speed)
@@ -235,3 +254,28 @@ void AEnemyAIController::SetMovementSpeed(float Speed)
 		PossessedCharacter->GetCharacterMovement()->MaxWalkSpeed = Speed;
 	}
 }
+
+void AEnemyAIController::MoveToCurrentPatrolPoint()
+{
+	if (const AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn()))
+	{
+		const auto& Points = Enemy->GetPatrolPoints();
+		if (Points.Num() == 0) {
+			StopMovement();
+			return;
+		}
+		if (!Points.IsValidIndex(CurrentPatrolIndex)) 
+		{ 
+			CurrentPatrolIndex = 0; 
+		}
+		AActor* Point = Points[CurrentPatrolIndex];
+		if (!Point) 
+		{
+			StopMovement();
+			return;
+		}
+		SetMovementSpeed(PatrolSpeed);
+		MoveToActor(Point, PatrolAcceptanceRadius);
+	}
+}
+

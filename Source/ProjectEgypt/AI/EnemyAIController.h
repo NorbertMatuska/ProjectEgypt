@@ -94,18 +94,33 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "AI|Movement")
 	float SearchSpeed = 250.f;
 
+	// patrol speed while patroling between the patrol points
+	UPROPERTY(EditDefaultsOnly, Category = "AI|Movement")
+	float PatrolSpeed = 200.f;
+
 	// how close (in cm) the enemy gets to the player before it stops chasing
 	// TODO: make this the attack range
 	UPROPERTY(EditDefaultsOnly, Category = "AI|Movement")
 	float ChaseAcceptanceRadius = 100.f;
 
+	// how close (in cm) the enemy gets to a patrol point before it counts as arrived
+	UPROPERTY(EditDefaultsOnly, Category = "AI|Movement")
+	float PatrolAcceptanceRadius = 50.f;
+
 	// how often (in seconds) the enemy turns to look in a new direction while searching
 	UPROPERTY(EditDefaultsOnly, Category = "AI|Search")
 	float LookAroundInterval = 1.5f;
 
+	// how long (in seconds) the enemy waits at each patrol point before walking to the next one
+	UPROPERTY(EditDefaultsOnly, Category = "AI|Patrol")
+	float PatrolWaitTime = 2.f;
+
 	// toggle the vision cone / last-known-location sphere, only exists in non-shipping builds.
 	UPROPERTY(EditDefaultsOnly, Category = "AI|Debug")
 	bool bDrawDebug = true;
+
+	// walks to the current patrol point, stands still if there are none or it's invalid
+	void MoveToCurrentPatrolPoint();
 
 private:
 	EEnemyAwareness Awareness = EEnemyAwareness::Unaware;
@@ -125,4 +140,13 @@ private:
 
 	// countdown until the enemy picks a new direction to look at while searching
 	float TimeUntilNextLook = 0.f;
+
+	// index of the current patrol point that the enemy is heading to
+	int32 CurrentPatrolIndex = 0;
+
+	// countdown while waiting at a patrol point, the enemy walks to the next point once it reaches 0
+	float TimeUntilNextPatrolMove = 0.f;
+
+	// true while the enemy stands at a patrol point, Tick only counts the wait down while this is set
+	bool bWaitingAtPatrolPoint = false;
 };
