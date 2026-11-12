@@ -1,7 +1,11 @@
 #include "AI/EnemyAIController.h"
+#include "AI/EnemyCharacter.h"
 #include "ProjectEgypt.h"
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AISenseConfig_Sight.h"
+#include "Navigation/PathFollowingComponent.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "DrawDebugHelpers.h"
 
 AEnemyAIController::AEnemyAIController()
@@ -43,6 +47,7 @@ void AEnemyAIController::OnPossess(APawn* InPawn)
 	// listen for events when something entered/left enemys sight
 	// AddUnique so re-possessing the same pawn doesn't bind the handler twice
 	PerceptionComponent->OnTargetPerceptionUpdated.AddUniqueDynamic(this, &AEnemyAIController::HandleTargetPerceptionUpdated);
+	EnterAwarenessState(Awareness);
 }
 
 void AEnemyAIController::HandleTargetPerceptionUpdated(AActor* Actor, FAIStimulus Stimulus)
@@ -81,15 +86,40 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 	case EEnemyAwareness::Alerted:
 		// while we can see the player, keep their location fresh and keep the pawn facing them
 		// SetFocus works together with bUseControllerDesiredRotation on the character to turn it
-		if (const AActor* Target = TargetActor.Get())
+		if (AActor* Target = TargetActor.Get())
 		{
 			LastKnownTargetLocation = Target->GetActorLocation();
-			SetFocus(TargetActor.Get());
+			SetFocus(Target);
+
+			// MoveToActor finishes once we're within the acceptance radius,
+			// so if the player stepped away again we have to start a new chase
+			if (GetMoveStatus() == EPathFollowingStatus::Idle && GetPawn()
+				&& FVector::Dist(GetPawn()->GetActorLocation(), LastKnownTargetLocation) > ChaseAcceptanceRadius)
+			{
+				MoveToActor(Target, ChaseAcceptanceRadius);
+			}
 		}
 		break;
 
 	case EEnemyAwareness::Searching:
-		// count how long the player has been out of sight, after the ForgetTime enemy gives up and forgets them
+		if (!bAtSearchLocation)
+		{
+			// still walking there, there is no focus so face the next point on the path
+			// otherwise bUseControllerDesiredRotation would keep the pawn looking where the player vanished
+			SetFocalPoint(GetPathFollowingComponent()->GetCurrentTargetLocation());
+			break;
+		}
+
+		// at the last known location, look around in random directions every LookAroundInterval
+		TimeUntilNextLook -= DeltaSeconds;
+		if (TimeUntilNextLook <= 0.f && GetPawn())
+		{
+			const FVector LookDirection = FRotator(0.f, FMath::FRandRange(-180.f, 180.f), 0.f).Vector();
+			SetFocalPoint(GetPawn()->GetActorLocation() + LookDirection * 500.f);
+			TimeUntilNextLook = LookAroundInterval;
+		}
+
+		// count how long we've been searching, after the ForgetTime enemy gives up and forgets them
 		TimeSinceLostSight += DeltaSeconds;
 		if (TimeSinceLostSight >= ForgetTime)
 		{
@@ -98,8 +128,18 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 		}
 		break;
 
-	default:
-		// Unaware: nothing to do, we just wait for the perception callback.
+	case EEnemyAwareness::Unaware:
+		// waiting at a patrol point, count down then walk to the next one
+		// walking itself needs nothing here, OnMoveCompleted starts the wait on arrival
+		if (bWaitingAtPatrolPoint)
+		{
+			TimeUntilNextPatrolMove -= DeltaSeconds;
+			if (TimeUntilNextPatrolMove <= 0.f) 
+			{
+				bWaitingAtPatrolPoint = false;
+				MoveToCurrentPatrolPoint();
+			}
+		}		
 		break;
 	}
 
@@ -143,7 +183,99 @@ void AEnemyAIController::SetAwareness(EEnemyAwareness NewAwareness)
 		ClearFocus(EAIFocusPriority::Gameplay);
 	}
 
+	EnterAwarenessState(Awareness);
+
 	// log for debugging (filter the Output Log by LogProjectEgyptAI), then notify any Blueprint listeners
 	UE_LOG(LogProjectEgyptAI, Log, TEXT("%s awareness -> %s"), *GetNameSafe(GetPawn()), *UEnum::GetValueAsString(Awareness));
 	OnAwarenessChanged.Broadcast(Awareness, TargetActor.Get());
 }
+
+void AEnemyAIController::EnterAwarenessState(EEnemyAwareness NewAwareness)
+{
+	switch (NewAwareness)
+	{
+	case EEnemyAwareness::Alerted:
+		// run at the player, the path following keeps updating the goal as the player moves
+		SetMovementSpeed(ChaseSpeed);
+		if (AActor* Target = TargetActor.Get())
+		{
+			MoveToActor(Target, ChaseAcceptanceRadius);
+		}
+		break;
+
+	case EEnemyAwareness::Searching:
+	{
+		// walk to where the player was last seen, the forget timer only starts once we get there
+		SetMovementSpeed(SearchSpeed);
+		bAtSearchLocation = false;
+		TimeSinceLostSight = 0.f;
+		TimeUntilNextLook = 0.f;
+
+		// this aborts the chase move, OnMoveCompleted ignores that abort
+		// if there is no path (e.g. player was on a ledge) just search from where we are
+		const EPathFollowingRequestResult::Type Result = MoveToLocation(LastKnownTargetLocation, 50.f);
+		if (Result != EPathFollowingRequestResult::RequestSuccessful)
+		{
+			bAtSearchLocation = true;
+		}
+		break;
+	}
+
+	case EEnemyAwareness::Unaware:
+		// Unaware: patrol between points, if any exist, otherwise stand still
+		bWaitingAtPatrolPoint = false;
+		MoveToCurrentPatrolPoint();
+		break;
+	}
+}
+
+void AEnemyAIController::OnMoveCompleted(FAIRequestID RequestID, const FPathFollowingResult& Result)
+{
+	Super::OnMoveCompleted(RequestID, Result);
+
+	// aborted moves are ones we replaced ourselves (new state, new MoveTo), they don't mean we arrived
+	if (Awareness == EEnemyAwareness::Searching && Result.Code != EPathFollowingResult::Aborted)
+	{
+		// reached the spot, or got blocked on the way, either way start looking around from here
+		bAtSearchLocation = true;
+	}
+	else if (Awareness == EEnemyAwareness::Unaware && Result.Code != EPathFollowingResult::Aborted) 
+	{
+		CurrentPatrolIndex++;
+		TimeUntilNextPatrolMove = PatrolWaitTime;
+		bWaitingAtPatrolPoint = true;
+	}
+}
+
+void AEnemyAIController::SetMovementSpeed(float Speed)
+{
+	if (const ACharacter* PossessedCharacter = GetCharacter())
+	{
+		PossessedCharacter->GetCharacterMovement()->MaxWalkSpeed = Speed;
+	}
+}
+
+void AEnemyAIController::MoveToCurrentPatrolPoint()
+{
+	if (const AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn()))
+	{
+		const auto& Points = Enemy->GetPatrolPoints();
+		if (Points.Num() == 0) {
+			StopMovement();
+			return;
+		}
+		if (!Points.IsValidIndex(CurrentPatrolIndex)) 
+		{ 
+			CurrentPatrolIndex = 0; 
+		}
+		AActor* Point = Points[CurrentPatrolIndex];
+		if (!Point) 
+		{
+			StopMovement();
+			return;
+		}
+		SetMovementSpeed(PatrolSpeed);
+		MoveToActor(Point, PatrolAcceptanceRadius);
+	}
+}
+
