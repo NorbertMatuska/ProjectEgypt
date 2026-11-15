@@ -6,12 +6,14 @@
 #include "SetCharacter.generated.h"
 
 class UCameraComponent;
+class UAnimSequence;
 class UInputAction;
 class UInputMappingContext;
 class USpringArmComponent;
 class UStaticMeshComponent;
 class UStaffCombatComponent;
 struct FInputActionValue;
+struct FKey;
 
 UCLASS()
 class PROJECTEGYPT_API ASetCharacter : public ACharacter
@@ -20,12 +22,19 @@ class PROJECTEGYPT_API ASetCharacter : public ACharacter
 
 public:
 	ASetCharacter();
+	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void Tick(float DeltaTime) override;
 	virtual void UnPossessed() override;
 	bool CanStartStaffAttack() const;
 	void PrepareForStaffAttack();
 	void RefreshMovementFacing();
 	UStaticMeshComponent* GetStaffMesh() const { return Staff; }
+
+	UFUNCTION(BlueprintCallable, Category = "Death")
+	void Die();
+
+	UFUNCTION(BlueprintPure, Category = "Death")
+	bool IsDead() const { return bIsDead; }
 
 protected:
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
@@ -39,8 +48,20 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat")
 	TObjectPtr<UStaticMeshComponent> Staff;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combat")
+	FName StaffAttachmentBone = TEXT("RightHand");
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat")
 	TObjectPtr<UStaffCombatComponent> StaffCombat;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Death")
+	TObjectPtr<UAnimSequence> DeathAnimation;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Death")
+	bool bIsDead = false;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Debug", meta = (DisplayName = "Enable Death Test (K)"))
+	bool bEnableDeathTest = true;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;
@@ -118,6 +139,7 @@ protected:
 	TWeakObjectPtr<AActor> LockOnTarget;
 
 private:
+	void TestDeath(FKey Key, FInputActionValue Value);
 	void Move(const FInputActionValue& Value);
 	void StopMoving();
 	void Look(const FInputActionValue& Value);

@@ -1,7 +1,9 @@
 #include "SetCharacter.h"
 #include "StaffCombatComponent.h"
+#include "Animation/AnimSequence.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "DrawDebugHelpers.h"
@@ -14,6 +16,7 @@
 #include "GameFramework/RootMotionSource.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "InputActionValue.h"
+#include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
@@ -48,7 +51,7 @@ ASetCharacter::ASetCharacter()
 	FollowCamera->bUsePawnControlRotation = false;
 
 	Staff = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Staff"));
-	Staff->SetupAttachment(GetMesh(), TEXT("hand_r"));
+	Staff->SetupAttachment(GetMesh(), StaffAttachmentBone);
 	Staff->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Staff->SetRelativeLocation(FVector(-8.f, -30.f, 0.f));
 	Staff->SetRelativeRotation(FRotator(0.f, 0.f, 90.f));
@@ -59,6 +62,12 @@ ASetCharacter::ASetCharacter()
 		Staff->SetStaticMesh(StaffShape.Object);
 	}
 	StaffCombat = CreateDefaultSubobject<UStaffCombatComponent>(TEXT("StaffCombat"));
+}
+
+void ASetCharacter::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
+	Staff->AttachToComponent(GetMesh(), FAttachmentTransformRules::KeepRelativeTransform, StaffAttachmentBone);
 }
 
 void ASetCharacter::Tick(float DeltaTime)
@@ -79,7 +88,32 @@ void ASetCharacter::UnPossessed()
 
 bool ASetCharacter::CanStartStaffAttack() const
 {
-	return Controller && !bIsDodging && GetCharacterMovement()->IsMovingOnGround();
+	return !bIsDead && Controller && !bIsDodging && GetCharacterMovement()->IsMovingOnGround();
+}
+
+void ASetCharacter::Die()
+{
+	if (bIsDead)
+	{
+		return;
+	}
+	if (!DeathAnimation)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Assign Death Animation in %s's Blueprint Class Defaults."), *GetName());
+		return;
+	}
+
+	bIsDead = true;
+	StaffCombat->CancelAttack();
+	DodgeSprintReleased();
+	EndDodge();
+	StopJumping();
+	StopMoving();
+	ConsumeMovementInputVector();
+	ClearLockOn();
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->DisableMovement();
+	GetMesh()->PlayAnimation(DeathAnimation, false);
 }
 
 void ASetCharacter::PrepareForStaffAttack()
@@ -90,7 +124,7 @@ void ASetCharacter::PrepareForStaffAttack()
 
 void ASetCharacter::RefreshMovementFacing()
 {
-	GetCharacterMovement()->bOrientRotationToMovement = !bIsDodging && !bIsLockedOn && !StaffCombat->IsAttacking();
+	GetCharacterMovement()->bOrientRotationToMovement = !bIsDead && !bIsDodging && !bIsLockedOn && !StaffCombat->IsAttacking();
 }
 
 void ASetCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -145,11 +179,23 @@ void ASetCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 		EnhancedInput->BindAction(LockOnAction, ETriggerEvent::Started, this, &ASetCharacter::ToggleLockOn);
 	}
 	StaffCombat->BindInput(EnhancedInput);
+
+#ifdef DEV_ONLY_KEY_BINDINGS_AVAILABLE
+	if (bEnableDeathTest)
+	{
+		EnhancedInput->BindDebugKey(FInputChord(EKeys::K), IE_Pressed, this, &ASetCharacter::TestDeath, false);
+	}
+#endif
+}
+
+void ASetCharacter::TestDeath(FKey Key, FInputActionValue Value)
+{
+	Die();
 }
 
 void ASetCharacter::DodgeSprintPressed()
 {
-	if (bDodgeSprintHeld)
+	if (bIsDead || bDodgeSprintHeld)
 	{
 		return;
 	}
@@ -169,7 +215,7 @@ void ASetCharacter::DodgeSprintReleased()
 
 void ASetCharacter::StartSprinting()
 {
-	if (!bDodgeSprintHeld || bIsSprinting || bIsDodging || StaffCombat->IsAttacking())
+	if (bIsDead || !bDodgeSprintHeld || bIsSprinting || bIsDodging || StaffCombat->IsAttacking())
 	{
 		return;
 	}
@@ -193,7 +239,7 @@ void ASetCharacter::StopSprinting()
 
 void ASetCharacter::TryJump()
 {
-	if (!bIsDodging && !StaffCombat->IsAttacking())
+	if (!bIsDead && !bIsDodging && !StaffCombat->IsAttacking())
 	{
 		StaffCombat->CancelAttack();
 		Jump();
@@ -204,7 +250,7 @@ void ASetCharacter::StartDodge()
 {
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
 	UWorld* World = GetWorld();
-	if (!World || !Controller || bIsDodging || !Movement->IsMovingOnGround() ||
+	if (bIsDead || !World || !Controller || bIsDodging || !Movement->IsMovingOnGround() ||
 		World->GetTimeSeconds() < NextDodgeAllowedTime || DodgeDistance <= 0.f || DodgeDuration <= 0.f)
 	{
 		return;
@@ -280,7 +326,7 @@ void ASetCharacter::EndDodge()
 
 void ASetCharacter::Move(const FInputActionValue& Value)
 {
-	if (!Controller)
+	if (bIsDead || !Controller)
 	{
 		return;
 	}
@@ -425,6 +471,10 @@ AActor* ASetCharacter::FindLockOnTarget(int32 SwitchDirection) const
 
 void ASetCharacter::ToggleLockOn()
 {
+	if (bIsDead)
+	{
+		return;
+	}
 	if (bIsLockedOn)
 	{
 		ClearLockOn();
