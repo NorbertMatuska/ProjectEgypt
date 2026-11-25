@@ -26,4 +26,7 @@ void UResourceBarWidget::SetTargetResourceComponent(UResourceComponent* NewResou
 	if (TargetResourceComponent.IsValid()) {
 		(TargetResourceComponent->OnResourceChanged).AddDynamic(this, &UResourceBarWidget::OnValueChanged);
 	}
+
+	//set default text value
+	UResourceBarWidget::OnValueChanged(TargetResourceComponent->GetResourceValue(), TargetResourceComponent->GetMaxResourceValue());
 }
