@@ -7,6 +7,7 @@
 
 class UAIPerceptionComponent;
 class UAISenseConfig_Sight;
+struct FEnemyAbility;
 
 // the enemy's alert level
 UENUM(BlueprintType)
@@ -14,7 +15,17 @@ enum class EEnemyAwareness : uint8
 {
 	Unaware,	// has never seen the player, or forgot about them
 	Searching,	// lost sight, remembers the last known location
-	Alerted		// player currently in sight
+	Alerted,	// player currently in sight
+	Attacking	// currently attacking player
+};
+
+UENUM()
+enum class EAbilityPhase : uint8
+{
+	None,
+	Windup,
+	Active,
+	Recovery
 };
 
 // fired whenever the awareness state changes
@@ -45,6 +56,12 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category = "AI")
 	FOnAwarenessChanged OnAwarenessChanged;
+
+	UFUNCTION(BlueprintPure, Category = "AI|Combat")
+	bool IsInParryWindow() const;
+
+	UFUNCTION(BlueprintCallable, Category = "AI|Combat")
+	void NotifyParried();
 
 protected:
 	// called when this controller takes control of a pawn
@@ -119,8 +136,19 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "AI|Debug")
 	bool bDrawDebug = true;
 
+	// testing only: parry every ability automatically as soon as its Active phase starts,
+	// so the parried branch can be tested without the player's parry code
+	UPROPERTY(EditAnywhere, Category = "AI|Debug")
+	bool bDebugAutoParry = false;
+
 	// walks to the current patrol point, stands still if there are none or it's invalid
 	void MoveToCurrentPatrolPoint();
+
+	// returns the index of the first ability on the pawn that is in range and off cooldown, INDEX_NONE if there is none
+	int32 FindUsableAbility(float DistanceToTarget) const;
+
+	// the ability being used right now, nullptr if none (or the pawn isn't an AEnemyCharacter)
+	const FEnemyAbility* GetCurrentAbility() const;
 
 private:
 	EEnemyAwareness Awareness = EEnemyAwareness::Unaware;
@@ -149,4 +177,19 @@ private:
 
 	// true while the enemy stands at a patrol point, Tick only counts the wait down while this is set
 	bool bWaitingAtPatrolPoint = false;
+
+	// which part of the current ability we're in (Windup -> Active -> Recovery), None when not attacking
+	EAbilityPhase AbilityPhase = EAbilityPhase::None;
+
+	// countdown (in seconds) until the current phase ends, set from the ability's WindupTime/ActiveTime/RecoveryTime
+	float PhaseTimeRemaining = 0.f;
+
+	// index into the pawn's GetAbilities() of the ability being used, INDEX_NONE when not attacking
+	int32 CurrentAbilityIndex = INDEX_NONE;
+
+	// remaining cooldown per ability, same order as the pawn's GetAbilities(), 0 = ready. sized in OnPossess
+	TArray<float> AbilityCooldowns;
+
+	// set by NotifyParried during the Active phase, checked when Active ends to skip the hit. reset when a new ability starts
+	bool bWasParried = false;
 };

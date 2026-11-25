@@ -37,6 +37,13 @@ void AEnemyAIController::OnPossess(APawn* InPawn)
 {
 	Super::OnPossess(InPawn);
 
+	const AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn());
+
+	if (Enemy) 
+	{
+		AbilityCooldowns.Init(0.f, Enemy->GetAbilities().Num());
+	}
+
 	// push the final values into the sight config
 	SightConfig->SightRadius = SightRadius;
 	SightConfig->LoseSightRadius = FMath::Max(LoseSightRadius, SightRadius);
@@ -79,6 +86,11 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
+	for (float& Cooldown : AbilityCooldowns)
+	{
+		Cooldown =  FMath::Max(0.f, Cooldown - DeltaSeconds);
+	}
+
 	// transitions into alerted/searching come from the perception callback
 	// tick only handles what needs to happen continuously, plus the timeout back to unaware
 	switch (Awareness)
@@ -91,15 +103,87 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 			LastKnownTargetLocation = Target->GetActorLocation();
 			SetFocus(Target);
 
+			float DistanceFromPlayer = FVector::Dist(GetPawn()->GetActorLocation(), LastKnownTargetLocation);
+
+			CurrentAbilityIndex = FindUsableAbility(DistanceFromPlayer);
+			if (CurrentAbilityIndex != INDEX_NONE)
+			{
+				SetAwareness(EEnemyAwareness::Attacking);
+				break;
+			}
 			// MoveToActor finishes once we're within the acceptance radius,
 			// so if the player stepped away again we have to start a new chase
-			if (GetMoveStatus() == EPathFollowingStatus::Idle && GetPawn()
-				&& FVector::Dist(GetPawn()->GetActorLocation(), LastKnownTargetLocation) > ChaseAcceptanceRadius)
+			if (GetMoveStatus() == EPathFollowingStatus::Idle && GetPawn())
 			{
-				MoveToActor(Target, ChaseAcceptanceRadius);
+				if (FVector::Dist(GetPawn()->GetActorLocation(), LastKnownTargetLocation) > ChaseAcceptanceRadius)
+				{
+					MoveToActor(Target, ChaseAcceptanceRadius);
+				}
 			}
 		}
 		break;
+
+	case EEnemyAwareness::Attacking:
+		{
+			const FEnemyAbility* Ability = GetCurrentAbility();
+			if (!Ability)
+			{
+				SetAwareness(EEnemyAwareness::Alerted);
+				break;
+			}
+
+			switch (AbilityPhase) {
+				case EAbilityPhase::Windup:
+					{
+						PhaseTimeRemaining -= DeltaSeconds;
+						if (PhaseTimeRemaining <= 0) {
+							AbilityPhase = EAbilityPhase::Active;
+							PhaseTimeRemaining = Ability->ActiveTime;
+
+							// after the phase is set, NotifyParried ignores calls outside the parry window
+							if (bDebugAutoParry)
+							{
+								NotifyParried();
+							}
+						}
+						break;
+					}
+				case EAbilityPhase::Active:
+					{
+						PhaseTimeRemaining -= DeltaSeconds;
+						if (PhaseTimeRemaining <= 0) {
+							if (bWasParried) {
+								UE_LOG(LogProjectEgyptAI, Log, TEXT("%s was parried"), *GetNameSafe(GetPawn()));
+							}
+							else {
+								AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn());
+								Enemy->OnAbilityHit(*Ability);
+								UE_LOG(LogProjectEgyptAI, Log, TEXT("%s uses %s"), *GetNameSafe(GetPawn()), *Ability->AbilityName.ToString());
+							}
+							AbilityPhase = EAbilityPhase::Recovery;
+							PhaseTimeRemaining = Ability->RecoveryTime;
+						}
+						break;
+					}
+				case EAbilityPhase::Recovery:
+				{
+					PhaseTimeRemaining -= DeltaSeconds;
+					if (PhaseTimeRemaining <= 0) {
+						AbilityPhase = EAbilityPhase::None;
+						AbilityCooldowns[CurrentAbilityIndex] = Ability->Cooldown;
+						SetAwareness(EEnemyAwareness::Alerted);
+					}
+					break;
+				}
+				case EAbilityPhase::None: 
+				{
+					SetAwareness(EEnemyAwareness::Alerted);
+					break;
+				}
+			}
+			break;
+		}
+		
 
 	case EEnemyAwareness::Searching:
 		if (!bAtSearchLocation)
@@ -149,6 +233,7 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 	if (bDrawDebug && GetPawn())
 	{
 		const FColor Color = Awareness == EEnemyAwareness::Alerted ? FColor::Red
+			: Awareness == EEnemyAwareness::Attacking ? FColor::Magenta
 			: Awareness == EEnemyAwareness::Searching ? FColor::Yellow
 			: FColor::Green;
 
@@ -178,9 +263,14 @@ void AEnemyAIController::SetAwareness(EEnemyAwareness NewAwareness)
 	Awareness = NewAwareness;
 
 	// only stare at the player while we can actually see them
-	if (Awareness != EEnemyAwareness::Alerted)
+	if (Awareness != EEnemyAwareness::Alerted && Awareness != EEnemyAwareness::Attacking)
 	{
 		ClearFocus(EAIFocusPriority::Gameplay);
+		AbilityPhase = EAbilityPhase::None;
+	}
+
+	if (Awareness != EEnemyAwareness::Attacking) {
+		CurrentAbilityIndex = INDEX_NONE;
 	}
 
 	EnterAwarenessState(Awareness);
@@ -200,6 +290,28 @@ void AEnemyAIController::EnterAwarenessState(EEnemyAwareness NewAwareness)
 		if (AActor* Target = TargetActor.Get())
 		{
 			MoveToActor(Target, ChaseAcceptanceRadius);
+		}
+		break;
+
+	case EEnemyAwareness::Attacking:
+		//attack the player in range
+		StopMovement();
+		if (AActor* Target = TargetActor.Get())
+		{
+			LastKnownTargetLocation = Target->GetActorLocation();
+			SetFocus(Target);
+			if (const FEnemyAbility* Ability = GetCurrentAbility()) 
+			{
+				AbilityPhase = EAbilityPhase::Windup;
+				PhaseTimeRemaining = Ability->WindupTime;
+				bWasParried = false;
+				AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn());
+				Enemy->OnAbilityStarted(*Ability);
+			}
+		}
+		else 
+		{
+			SetAwareness(EEnemyAwareness::Alerted);
 		}
 		break;
 
@@ -279,3 +391,43 @@ void AEnemyAIController::MoveToCurrentPatrolPoint()
 	}
 }
 
+int32 AEnemyAIController::FindUsableAbility(float DistanceToTarget) const
+{
+	const AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn());
+	if (Enemy)
+	{
+		for (int32 i = 0; i < Enemy->GetAbilities().Num(); i++)
+		{
+			if ((DistanceToTarget >= Enemy->GetAbilities()[i].MinRange) 
+				&& (DistanceToTarget <= Enemy->GetAbilities()[i].MaxRange) 
+				&& (AbilityCooldowns.IsValidIndex(i))
+				&& (AbilityCooldowns[i] <= 0.f))
+			{
+				return i;
+			}
+		}
+	}
+	return INDEX_NONE;
+}
+
+const FEnemyAbility* AEnemyAIController::GetCurrentAbility() const
+{
+	const AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn());
+	if (Enemy) 
+	{
+		if (Enemy->GetAbilities().IsValidIndex(CurrentAbilityIndex)) {
+			return &Enemy->GetAbilities()[CurrentAbilityIndex];
+		}
+	}
+	return nullptr;
+}
+
+bool AEnemyAIController::IsInParryWindow() const{
+	return (Awareness == EEnemyAwareness::Attacking && AbilityPhase == EAbilityPhase::Active);
+}
+
+void AEnemyAIController::NotifyParried() {
+	if (IsInParryWindow()) {
+		bWasParried = true;
+	}
+}

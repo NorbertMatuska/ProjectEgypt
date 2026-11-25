@@ -4,6 +4,8 @@
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "UObject/ConstructorHelpers.h"
+#include "ProjectEgypt.h"
+
 
 namespace
 {
@@ -26,6 +28,11 @@ AEnemyCharacter::AEnemyCharacter()
 	GetCharacterMovement()->bUseControllerDesiredRotation = true;
 	GetCharacterMovement()->RotationRate = FRotator(0.f, 360.f, 0.f);
 
+	// every enemy can at least do a basic melee swing, Blueprints can tweak it, add more or replace it
+	FEnemyAbility BasicSwing;
+	BasicSwing.AbilityName = TEXT("Swing");
+	Abilities.Add(BasicSwing);
+
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> CubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
 
 	// placeholder mesh for the body and nose
@@ -38,4 +45,31 @@ AEnemyCharacter::AEnemyCharacter()
 	SetupPlaceholderMesh(PlaceholderNose, CubeMesh.Object, GetCapsuleComponent());
 	PlaceholderNose->SetRelativeLocation(FVector(40.f, 0.f, 55.f));
 	PlaceholderNose->SetRelativeScale3D(FVector(0.3f, 0.2f, 0.2f));
+}
+
+void AEnemyCharacter::OnAbilityStarted_Implementation(const FEnemyAbility& Ability)
+{
+	UE_LOG(LogProjectEgyptAI, Log, TEXT("%s ability %s Started"), *GetName(), *Ability.AbilityName.ToString());
+}
+
+void AEnemyCharacter::OnAbilityHit_Implementation(const FEnemyAbility& Ability)
+{
+	UE_LOG(LogProjectEgyptAI, Log, TEXT("%s ability %s Hit"), *GetName(),  *Ability.AbilityName.ToString());
+}
+
+bool AEnemyCharacter::IsInParryWindow() const 
+{
+	if (const AEnemyAIController* AI = Cast<AEnemyAIController>(GetController())) 
+	{
+		return AI->IsInParryWindow();
+	}
+	return false;	
+}
+
+void AEnemyCharacter::NotifyParried() 
+{
+	if (AEnemyAIController* AI = Cast<AEnemyAIController>(GetController())) 
+	{
+		AI->NotifyParried();
+	}
 }
