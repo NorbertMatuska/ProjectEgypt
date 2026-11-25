@@ -29,9 +29,6 @@ protected:
 	UPROPERTY(BluePrintReadOnly, meta = (BindWidget))
 	TObjectPtr<UTextBlock> ResourceTextBlock;
 
-	UPROPERTY(BlueprintReadWrite)
-	FColor ResourceColor;
-
 public:
 	UFUNCTION(BlueprintCallable)
 	void SetTargetResourceComponent(UResourceComponent* NewResourceComponent);
