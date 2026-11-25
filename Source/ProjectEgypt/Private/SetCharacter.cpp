@@ -17,6 +17,8 @@
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
+#include "ResourceComponent.h"
+#include "HealthComponent.h"
 
 ASetCharacter::ASetCharacter()
 {
@@ -59,6 +61,9 @@ ASetCharacter::ASetCharacter()
 		Staff->SetStaticMesh(StaffShape.Object);
 	}
 	StaffCombat = CreateDefaultSubobject<UStaffCombatComponent>(TEXT("StaffCombat"));
+
+	HealthComponent = CreateDefaultSubobject<UHealthComponent>(TEXT("HealthComponent"));
+	ManaComponent = CreateDefaultSubobject<UResourceComponent>(TEXT("ManaComponent"));
 }
 
 void ASetCharacter::Tick(float DeltaTime)

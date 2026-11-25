@@ -13,6 +13,9 @@ class UStaticMeshComponent;
 class UStaffCombatComponent;
 struct FInputActionValue;
 
+class UResourceComponent;
+class UHealthComponent;
+
 UCLASS()
 class PROJECTEGYPT_API ASetCharacter : public ACharacter
 {
@@ -116,6 +119,11 @@ protected:
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Lock On")
 	TWeakObjectPtr<AActor> LockOnTarget;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = Default, meta = (AllowPrivateAccess = "true"))
+	UHealthComponent* HealthComponent;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = Default, meta = (AllowPrivateAccess = "true"))
+	UResourceComponent* ManaComponent;
 
 private:
 	void Move(const FInputActionValue& Value);
