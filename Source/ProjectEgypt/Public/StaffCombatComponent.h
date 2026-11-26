@@ -10,6 +10,14 @@ class UAnimSequenceBase;
 class UEnhancedInputComponent;
 class UInputAction;
 
+UENUM(BlueprintType)
+enum class EStaffDefenseResult : uint8
+{
+	Unblocked,
+	Guarded,
+	PerfectParry
+};
+
 USTRUCT(BlueprintType)
 struct FStaffComboStep
 {
@@ -30,6 +38,7 @@ struct FStaffComboStep
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FStaffHitEvent, AActor*, Target, int32, ComboHit, float, Damage);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FStaffDefenseEvent, EStaffDefenseResult, Result, AActor*, Attacker);
 
 UCLASS(ClassGroup = (Combat), meta = (BlueprintSpawnableComponent))
 class PROJECTEGYPT_API UStaffCombatComponent : public UActorComponent
@@ -53,8 +62,41 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Staff Combat")
 	bool IsAttacking() const { return ComboHit > 0; }
 
+	UFUNCTION(BlueprintCallable, Category = "Staff Combat|Parry")
+	void StartGuard();
+
+	UFUNCTION(BlueprintCallable, Category = "Staff Combat|Parry")
+	void StopGuard();
+
+	UFUNCTION(BlueprintPure, Category = "Staff Combat|Parry")
+	bool IsGuarding() const { return bIsGuarding; }
+
+	UFUNCTION(BlueprintPure, Category = "Staff Combat|Parry")
+	bool IsPerfectParryWindowOpen() const;
+
+	UFUNCTION(BlueprintCallable, Category = "Staff Combat|Parry")
+	EStaffDefenseResult ResolveIncomingAttack(const FVector& AttackDirection, AActor* Attacker);
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	TObjectPtr<UInputAction> AttackAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	TObjectPtr<UInputAction> ParryAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Parry")
+	TObjectPtr<UAnimSequenceBase> ParryAnimation;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Parry", meta = (ClampMin = "0.0", Units = "s"))
+	float PerfectParryWindow = 0.2f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Parry", meta = (ClampMin = "0.0", ClampMax = "360.0", Units = "deg"))
+	float GuardAngle = 180.f;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Parry")
+	bool bIsGuarding = false;
+
+	UPROPERTY(BlueprintAssignable, Category = "Parry")
+	FStaffDefenseEvent OnDefenseResolved;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combo")
 	TArray<FStaffComboStep> Combo;
@@ -96,6 +138,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimMontage> ActiveMontage;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimMontage> GuardMontage;
+
+	double PerfectParryExpiresAt = 0.0;
 	bool bNextHitBuffered = false;
 	bool bHitWindowWasActive = false;
 	bool bHasMovementIntent = false;
