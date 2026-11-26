@@ -5,6 +5,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "UObject/ConstructorHelpers.h"
 #include "ProjectEgypt.h"
+#include "Animation/AnimMontage.h"
 
 
 namespace
@@ -50,6 +51,7 @@ AEnemyCharacter::AEnemyCharacter()
 void AEnemyCharacter::OnAbilityStarted_Implementation(const FEnemyAbility& Ability)
 {
 	UE_LOG(LogProjectEgyptAI, Log, TEXT("%s ability %s Started"), *GetName(), *Ability.AbilityName.ToString());
+	PlayAnimMontage(Ability.Montage, Ability.MontagePlayRate, NAME_None);
 }
 
 void AEnemyCharacter::OnAbilityHit_Implementation(const FEnemyAbility& Ability)

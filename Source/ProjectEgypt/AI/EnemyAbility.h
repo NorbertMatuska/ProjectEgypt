@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "EnemyAbility.generated.h"
 
+class UAnimMontage;
+
 // one thing an enemy can do to the player: a melee swing, a spell, a lunge...
 // this only holds the settings, the runtime cooldown is tracked by whoever uses it (the controller)
 // simple enemies have one of these, bosses can have many
@@ -38,4 +40,10 @@ struct PROJECTEGYPT_API FEnemyAbility
 	// how long (in seconds) after finishing before this ability can be used again
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability", meta = (ClampMin = "0.0"))
 	float Cooldown = 0.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability")
+	TObjectPtr<UAnimMontage> Montage = nullptr;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability", meta = (ClampMin = "0.1"))
+	float MontagePlayRate = 1.f;
 };

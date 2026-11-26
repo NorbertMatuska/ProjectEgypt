@@ -118,7 +118,7 @@ protected:
 	// how close (in cm) the enemy gets to the player before it stops chasing
 	// TODO: make this the attack range
 	UPROPERTY(EditDefaultsOnly, Category = "AI|Movement")
-	float ChaseAcceptanceRadius = 100.f;
+	float ChaseAcceptanceRadius = 50.f;
 
 	// how close (in cm) the enemy gets to a patrol point before it counts as arrived
 	UPROPERTY(EditDefaultsOnly, Category = "AI|Movement")
