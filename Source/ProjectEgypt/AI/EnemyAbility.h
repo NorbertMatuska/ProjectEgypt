@@ -1,0 +1,41 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "EnemyAbility.generated.h"
+
+// one thing an enemy can do to the player: a melee swing, a spell, a lunge...
+// this only holds the settings, the runtime cooldown is tracked by whoever uses it (the controller)
+// simple enemies have one of these, bosses can have many
+USTRUCT(BlueprintType)
+struct PROJECTEGYPT_API FEnemyAbility
+{
+	GENERATED_BODY()
+
+	// name for logs and for telling abilities apart, e.g. "Swing" or "Fireball"
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability")
+	FName AbilityName = TEXT("Attack");
+
+	// the ability can't be used if the player is closer than this (in cm), e.g. a spell that shouldn't be cast point blank
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability", meta = (ClampMin = "0.0"))
+	float MinRange = 0.f;
+
+	// the ability can't be used if the player is further away than this (in cm)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability", meta = (ClampMin = "0.0"))
+	float MaxRange = 150.f;
+
+	// how long (in seconds) the enemy winds up before the ability lands
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability", meta = (ClampMin = "0.0"))
+	float WindupTime = 0.3f;
+
+	// how long (in seconds) the swing/cast lasts after the windup, it is also the parry/dodge window
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability", meta = (ClampMin = "0.0"))
+	float ActiveTime = 0.3f;
+
+	// how long (in seconds) the recovery lasts after the active part, before the enemy goes back to chasing
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability", meta = (ClampMin = "0.0"))
+	float RecoveryTime = 0.3f;
+
+	// how long (in seconds) after finishing before this ability can be used again
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability", meta = (ClampMin = "0.0"))
+	float Cooldown = 0.5f;
+};
