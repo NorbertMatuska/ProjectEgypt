@@ -36,6 +36,7 @@ void UStaffCombatComponent::BeginPlay()
 
 void UStaffCombatComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	StopGuard();
 	CancelAttack();
 	Super::EndPlay(EndPlayReason);
 }
@@ -46,6 +47,97 @@ void UStaffCombatComponent::BindInput(UEnhancedInputComponent* Input)
 	{
 		Input->BindAction(AttackAction, ETriggerEvent::Started, this, &UStaffCombatComponent::Attack);
 	}
+	if (Input && ParryAction)
+	{
+		Input->BindAction(ParryAction, ETriggerEvent::Started, this, &UStaffCombatComponent::StartGuard);
+		Input->BindAction(ParryAction, ETriggerEvent::Completed, this, &UStaffCombatComponent::StopGuard);
+		Input->BindAction(ParryAction, ETriggerEvent::Canceled, this, &UStaffCombatComponent::StopGuard);
+	}
+}
+
+void UStaffCombatComponent::StartGuard()
+{
+	if (!IsValid(Character) || bIsGuarding || !Character->CanStartStaffAttack())
+	{
+		return;
+	}
+
+	CancelAttack();
+	bIsGuarding = true;
+	Character->BeginGuardMovement();
+	PerfectParryExpiresAt = GetWorld()->GetTimeSeconds() + FMath::Max(0.f, PerfectParryWindow);
+	Character->RefreshMovementFacing();
+
+	UAnimInstance* Anim = Character->GetMesh()->GetAnimInstance();
+	if (Anim && ParryAnimation)
+	{
+		GuardMontage = UAnimMontage::CreateSlotAnimationAsDynamicMontage(ParryAnimation, AnimationSlot,
+			AnimationBlendTime, AnimationBlendTime);
+		if (GuardMontage)
+		{
+			GuardMontage->bEnableAutoBlendOut = false;
+			if (Anim->Montage_Play(GuardMontage) <= 0.f)
+			{
+				GuardMontage = nullptr;
+			}
+		}
+	}
+	if (bShowCombatDebug && GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(7143, 1.f, FColor::Cyan, TEXT("Guard raised"));
+	}
+}
+
+void UStaffCombatComponent::StopGuard()
+{
+	if (!bIsGuarding && !GuardMontage)
+	{
+		return;
+	}
+	bIsGuarding = false;
+	PerfectParryExpiresAt = 0.0;
+	if (IsValid(Character))
+	{
+		if (UAnimInstance* Anim = Character->GetMesh()->GetAnimInstance(); Anim && GuardMontage)
+		{
+			Anim->Montage_Stop(AnimationBlendTime, GuardMontage);
+		}
+		Character->EndGuardMovement();
+		Character->RefreshMovementFacing();
+	}
+	GuardMontage = nullptr;
+}
+
+bool UStaffCombatComponent::IsPerfectParryWindowOpen() const
+{
+	return bIsGuarding && GetWorld() && GetWorld()->GetTimeSeconds() < PerfectParryExpiresAt;
+}
+
+EStaffDefenseResult UStaffCombatComponent::ResolveIncomingAttack(const FVector& AttackDirection, AActor* Attacker)
+{
+	EStaffDefenseResult Result = EStaffDefenseResult::Unblocked;
+	if (IsValid(Character) && !Character->IsDead())
+	{
+		const FVector ToAttacker = -AttackDirection.GetSafeNormal2D();
+		const float MinFacingDot = FMath::Cos(FMath::DegreesToRadians(FMath::Clamp(GuardAngle, 0.f, 360.f) * 0.5f));
+		const bool bInGuardArc = !ToAttacker.IsNearlyZero() &&
+			FVector::DotProduct(Character->GetActorForwardVector(), ToAttacker) >= MinFacingDot;
+		if (bIsGuarding && bInGuardArc)
+		{
+			Result = IsPerfectParryWindowOpen() ? EStaffDefenseResult::PerfectParry : EStaffDefenseResult::Guarded;
+			PerfectParryExpiresAt = 0.0;
+		}
+	}
+	if (bShowCombatDebug && GEngine)
+	{
+		const TCHAR* Message = Result == EStaffDefenseResult::PerfectParry ? TEXT("Perfect parry") :
+			Result == EStaffDefenseResult::Guarded ? TEXT("Guarded hit") : TEXT("Unblocked hit");
+		const FColor Color = Result == EStaffDefenseResult::PerfectParry ? FColor::Green :
+			Result == EStaffDefenseResult::Guarded ? FColor::Yellow : FColor::Red;
+		GEngine->AddOnScreenDebugMessage(7144, 2.f, Color, Message);
+	}
+	OnDefenseResolved.Broadcast(Result, Attacker);
+	return Result;
 }
 
 void UStaffCombatComponent::Attack()
@@ -54,6 +146,7 @@ void UStaffCombatComponent::Attack()
 	{
 		return;
 	}
+	StopGuard();
 	if (IsAttacking())
 	{
 		if (ComboHit < Combo.Num())
@@ -252,16 +345,16 @@ void UStaffCombatComponent::ProcessHit(const FHitResult& Hit)
 	HitTargets.Add(Target);
 	const int32 HitNumber = ComboHit;
 	const float Damage = Combo[ComboHit - 1].Damage;
-	UGameplayStatics::ApplyPointDamage(Target, Damage, Character->GetActorForwardVector(), Hit,
+	const float AppliedDamage = UGameplayStatics::ApplyPointDamage(Target, Damage, Character->GetActorForwardVector(), Hit,
 		Character->GetController(), Character, UDamageType::StaticClass());
-	OnStaffHit.Broadcast(Target, HitNumber, Damage);
+	OnStaffHit.Broadcast(Target, HitNumber, AppliedDamage);
 	if (bShowCombatDebug)
 	{
 		DrawDebugSphere(GetWorld(), Hit.ImpactPoint, 8.f, 12, FColor::Green, false, 0.3f);
 		if (GEngine)
 		{
 			GEngine->AddOnScreenDebugMessage(7142, 1.f, FColor::Green,
-				FString::Printf(TEXT("Hit %d: %s (%.0f damage)"), HitNumber, *Target->GetName(), Damage));
+				FString::Printf(TEXT("Hit %d: %s (%.0f damage)"), HitNumber, *Target->GetName(), AppliedDamage));
 		}
 	}
 }

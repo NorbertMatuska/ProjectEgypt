@@ -7,6 +7,7 @@
 
 class UAIPerceptionComponent;
 class UAISenseConfig_Sight;
+struct FEnemyAbility;
 
 // the enemy's alert level
 UENUM(BlueprintType)
@@ -14,7 +15,17 @@ enum class EEnemyAwareness : uint8
 {
 	Unaware,	// has never seen the player, or forgot about them
 	Searching,	// lost sight, remembers the last known location
-	Alerted		// player currently in sight
+	Alerted,	// player currently in sight
+	Attacking	// currently attacking player
+};
+
+UENUM()
+enum class EAbilityPhase : uint8
+{
+	None,
+	Windup,
+	Active,
+	Recovery
 };
 
 // fired whenever the awareness state changes
@@ -46,9 +57,18 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "AI")
 	FOnAwarenessChanged OnAwarenessChanged;
 
+	UFUNCTION(BlueprintPure, Category = "AI|Combat")
+	bool IsInParryWindow() const;
+
+	UFUNCTION(BlueprintCallable, Category = "AI|Combat")
+	void NotifyParried();
+
 protected:
 	// called when this controller takes control of a pawn
 	virtual void OnPossess(APawn* InPawn) override;
+
+	// called by the path following component when a MoveTo finishes, succeeds, fails or gets aborted
+	virtual void OnMoveCompleted(FAIRequestID RequestID, const FPathFollowingResult& Result) override;
 
 	// callback from the perception component whenever an actor enters or leaves our sight
 	UFUNCTION()
@@ -56,6 +76,12 @@ protected:
 
 	// single place where the state changes
 	void SetAwareness(EEnemyAwareness NewAwareness);
+
+	// kicks off the movement that belongs to the state we just entered
+	void EnterAwarenessState(EEnemyAwareness NewAwareness);
+
+	// sets MaxWalkSpeed on the possessed character, does nothing if the pawn isn't a character
+	void SetMovementSpeed(float Speed);
 
 	// the sight sense settings, the perception component itself is inherited from AAIController
 	UPROPERTY(VisibleAnywhere, Category = "AI")
@@ -77,9 +103,52 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "AI|Sight")
 	float ForgetTime = 5.f;
 
+	// walk speed while chasing the player, below the player's walk speed (500) so the player can slowly get away, sprinting (750) loses it fast
+	UPROPERTY(EditDefaultsOnly, Category = "AI|Movement")
+	float ChaseSpeed = 400.f;
+
+	// walk speed while walking to the last known location, slower so it reads as cautious
+	UPROPERTY(EditDefaultsOnly, Category = "AI|Movement")
+	float SearchSpeed = 250.f;
+
+	// patrol speed while patroling between the patrol points
+	UPROPERTY(EditDefaultsOnly, Category = "AI|Movement")
+	float PatrolSpeed = 200.f;
+
+	// how close (in cm) the enemy gets to the player before it stops chasing
+	// TODO: make this the attack range
+	UPROPERTY(EditDefaultsOnly, Category = "AI|Movement")
+	float ChaseAcceptanceRadius = 100.f;
+
+	// how close (in cm) the enemy gets to a patrol point before it counts as arrived
+	UPROPERTY(EditDefaultsOnly, Category = "AI|Movement")
+	float PatrolAcceptanceRadius = 50.f;
+
+	// how often (in seconds) the enemy turns to look in a new direction while searching
+	UPROPERTY(EditDefaultsOnly, Category = "AI|Search")
+	float LookAroundInterval = 1.5f;
+
+	// how long (in seconds) the enemy waits at each patrol point before walking to the next one
+	UPROPERTY(EditDefaultsOnly, Category = "AI|Patrol")
+	float PatrolWaitTime = 2.f;
+
 	// toggle the vision cone / last-known-location sphere, only exists in non-shipping builds.
 	UPROPERTY(EditDefaultsOnly, Category = "AI|Debug")
 	bool bDrawDebug = true;
+
+	// testing only: parry every ability automatically as soon as its Active phase starts,
+	// so the parried branch can be tested without the player's parry code
+	UPROPERTY(EditAnywhere, Category = "AI|Debug")
+	bool bDebugAutoParry = false;
+
+	// walks to the current patrol point, stands still if there are none or it's invalid
+	void MoveToCurrentPatrolPoint();
+
+	// returns the index of the first ability on the pawn that is in range and off cooldown, INDEX_NONE if there is none
+	int32 FindUsableAbility(float DistanceToTarget) const;
+
+	// the ability being used right now, nullptr if none (or the pawn isn't an AEnemyCharacter)
+	const FEnemyAbility* GetCurrentAbility() const;
 
 private:
 	EEnemyAwareness Awareness = EEnemyAwareness::Unaware;
@@ -90,6 +159,37 @@ private:
 	// where we last saw the player. updated every frame while Alerted, frozen once we lose sight.
 	FVector LastKnownTargetLocation = FVector::ZeroVector;
 
-	// timer for the Searching state, once it reaches ForgetTime enemys state goes back to Unaware.
+	// timer for the Searching state, starts once the enemy reaches the last known location.
+	// once it reaches ForgetTime enemys state goes back to Unaware.
 	float TimeSinceLostSight = 0.f;
+
+	// true once the enemy reached the last known location (or couldn't path there) and is looking around
+	bool bAtSearchLocation = false;
+
+	// countdown until the enemy picks a new direction to look at while searching
+	float TimeUntilNextLook = 0.f;
+
+	// index of the current patrol point that the enemy is heading to
+	int32 CurrentPatrolIndex = 0;
+
+	// countdown while waiting at a patrol point, the enemy walks to the next point once it reaches 0
+	float TimeUntilNextPatrolMove = 0.f;
+
+	// true while the enemy stands at a patrol point, Tick only counts the wait down while this is set
+	bool bWaitingAtPatrolPoint = false;
+
+	// which part of the current ability we're in (Windup -> Active -> Recovery), None when not attacking
+	EAbilityPhase AbilityPhase = EAbilityPhase::None;
+
+	// countdown (in seconds) until the current phase ends, set from the ability's WindupTime/ActiveTime/RecoveryTime
+	float PhaseTimeRemaining = 0.f;
+
+	// index into the pawn's GetAbilities() of the ability being used, INDEX_NONE when not attacking
+	int32 CurrentAbilityIndex = INDEX_NONE;
+
+	// remaining cooldown per ability, same order as the pawn's GetAbilities(), 0 = ready. sized in OnPossess
+	TArray<float> AbilityCooldowns;
+
+	// set by NotifyParried during the Active phase, checked when Active ends to skip the hit. reset when a new ability starts
+	bool bWasParried = false;
 };

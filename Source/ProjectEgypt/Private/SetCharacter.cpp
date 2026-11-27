@@ -1,19 +1,25 @@
 #include "SetCharacter.h"
 #include "StaffCombatComponent.h"
+#include "Animation/AnimSequence.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/DamageEvents.h"
+#include "Engine/Engine.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/DamageType.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/RootMotionSource.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "InputActionValue.h"
+#include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
@@ -50,7 +56,7 @@ ASetCharacter::ASetCharacter()
 	FollowCamera->bUsePawnControlRotation = false;
 
 	Staff = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Staff"));
-	Staff->SetupAttachment(GetMesh(), TEXT("hand_r"));
+	Staff->SetupAttachment(GetMesh(), StaffAttachmentBone);
 	Staff->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Staff->SetRelativeLocation(FVector(-8.f, -30.f, 0.f));
 	Staff->SetRelativeRotation(FRotator(0.f, 0.f, 90.f));
@@ -66,14 +72,23 @@ ASetCharacter::ASetCharacter()
 	ManaComponent = CreateDefaultSubobject<UResourceComponent>(TEXT("ManaComponent"));
 }
 
+void ASetCharacter::OnConstruction(const FTransform& Transform)
+{
+	Super::OnConstruction(Transform);
+	Staff->AttachToComponent(GetMesh(), FAttachmentTransformRules::KeepRelativeTransform, StaffAttachmentBone);
+}
+
 void ASetCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 	UpdateLockOn(DeltaTime);
+	UpdateLockOnLocomotion(DeltaTime);
 }
 
 void ASetCharacter::UnPossessed()
 {
+	GetWorldTimerManager().ClearTimer(TestAttackTimerHandle);
+	StaffCombat->StopGuard();
 	StaffCombat->CancelAttack();
 	StopMoving();
 	ClearLockOn();
@@ -84,7 +99,52 @@ void ASetCharacter::UnPossessed()
 
 bool ASetCharacter::CanStartStaffAttack() const
 {
-	return Controller && !bIsDodging && GetCharacterMovement()->IsMovingOnGround();
+	return !bIsDead && Controller && !bIsDodging && !StaffCombat->IsGuarding() && GetCharacterMovement()->IsMovingOnGround();
+}
+
+float ASetCharacter::TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
+{
+	if (bIsDead || !CanBeDamaged() || DamageAmount <= 0.f)
+	{
+		return 0.f;
+	}
+	if (DamageEvent.IsOfType(FPointDamageEvent::ClassID))
+	{
+		const FPointDamageEvent& PointDamage = static_cast<const FPointDamageEvent&>(DamageEvent);
+		AActor* Attacker = EventInstigator && EventInstigator->GetPawn() ? EventInstigator->GetPawn() : DamageCauser;
+		if (StaffCombat->ResolveIncomingAttack(PointDamage.ShotDirection, Attacker) != EStaffDefenseResult::Unblocked)
+		{
+			return 0.f;
+		}
+	}
+	return Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
+}
+
+void ASetCharacter::Die()
+{
+	if (bIsDead)
+	{
+		return;
+	}
+	if (!DeathAnimation)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("Assign Death Animation in %s's Blueprint Class Defaults."), *GetName());
+		return;
+	}
+
+	bIsDead = true;
+	GetWorldTimerManager().ClearTimer(TestAttackTimerHandle);
+	StaffCombat->StopGuard();
+	StaffCombat->CancelAttack();
+	DodgeSprintReleased();
+	EndDodge();
+	StopJumping();
+	StopMoving();
+	ConsumeMovementInputVector();
+	ClearLockOn();
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->DisableMovement();
+	GetMesh()->PlayAnimation(DeathAnimation, false);
 }
 
 void ASetCharacter::PrepareForStaffAttack()
@@ -93,9 +153,84 @@ void ASetCharacter::PrepareForStaffAttack()
 	StopJumping();
 }
 
+void ASetCharacter::BeginGuardMovement()
+{
+	if (bGuardMovementActive)
+	{
+		return;
+	}
+	GetWorldTimerManager().ClearTimer(SprintHoldTimerHandle);
+	StopSprinting();
+	StopJumping();
+	WalkSpeedBeforeGuard = GetCharacterMovement()->MaxWalkSpeed;
+	bGuardMovementActive = true;
+	RefreshGuardMovementSpeed();
+}
+
+void ASetCharacter::EndGuardMovement()
+{
+	if (!bGuardMovementActive)
+	{
+		return;
+	}
+	GetCharacterMovement()->MaxWalkSpeed = WalkSpeedBeforeGuard;
+	bGuardMovementActive = false;
+	if (bDodgeSprintHeld)
+	{
+		StartSprinting();
+	}
+}
+
+void ASetCharacter::RefreshGuardMovementSpeed()
+{
+	if (!bGuardMovementActive)
+	{
+		return;
+	}
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	Movement->MaxWalkSpeed = WalkSpeedBeforeGuard *
+		(bDodgeSprintHeld ? 1.f : FMath::Clamp(GuardWalkSpeedMultiplier, 0.f, 1.f));
+	Movement->Velocity = Movement->Velocity.GetClampedToMaxSize2D(Movement->MaxWalkSpeed);
+}
+
 void ASetCharacter::RefreshMovementFacing()
 {
-	GetCharacterMovement()->bOrientRotationToMovement = !bIsDodging && !bIsLockedOn && !StaffCombat->IsAttacking();
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	const bool bCanTurnFreely = !bIsDead && !bIsDodging && !bIsLockedOn && !StaffCombat->IsAttacking();
+	Movement->bOrientRotationToMovement = bCanTurnFreely;
+	Movement->bUseControllerDesiredRotation = false;
+}
+
+void ASetCharacter::UpdateLockOnLocomotion(float DeltaTime)
+{
+	const UCharacterMovementComponent* Movement = GetCharacterMovement();
+	bUseLockOnLocomotion = bIsLockedOn && LockOnTarget.IsValid() && !bIsDead && !bIsDodging &&
+		!StaffCombat->IsAttacking() && Movement->IsMovingOnGround();
+	if (!bUseLockOnLocomotion)
+	{
+		LockOnLowerBodyRotation = FRotator::ZeroRotator;
+		LockOnLocomotionPlayRate = 1.f;
+		return;
+	}
+
+	FVector MoveDirection = GetVelocity().GetSafeNormal2D();
+	if (MoveDirection.IsNearlyZero())
+	{
+		MoveDirection = DesiredMovementDirection.GetSafeNormal2D();
+	}
+	float DesiredYaw = 0.f;
+	LockOnLocomotionPlayRate = 1.f;
+	if (!MoveDirection.IsNearlyZero())
+	{
+		DesiredYaw = FMath::FindDeltaAngleDegrees(GetActorRotation().Yaw, MoveDirection.Rotation().Yaw);
+		if (FMath::Abs(DesiredYaw) > 90.f)
+		{
+			DesiredYaw = FRotator::NormalizeAxis(DesiredYaw + (DesiredYaw > 0.f ? -180.f : 180.f));
+			LockOnLocomotionPlayRate = -1.f;
+		}
+	}
+	LockOnLowerBodyRotation = FRotator(0.f, FRotator::NormalizeAxis(FMath::FixedTurn(
+		LockOnLowerBodyRotation.Yaw, DesiredYaw, Movement->GetDeltaRotation(DeltaTime).Yaw)), 0.f);
 }
 
 void ASetCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -150,16 +285,64 @@ void ASetCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 		EnhancedInput->BindAction(LockOnAction, ETriggerEvent::Started, this, &ASetCharacter::ToggleLockOn);
 	}
 	StaffCombat->BindInput(EnhancedInput);
+
+#ifdef DEV_ONLY_KEY_BINDINGS_AVAILABLE
+	if (bEnableDeathTest)
+	{
+		EnhancedInput->BindDebugKey(FInputChord(EKeys::K), IE_Pressed, this, &ASetCharacter::TestDeath, false);
+	}
+	if (bEnableParryTest)
+	{
+		EnhancedInput->BindDebugKey(FInputChord(EKeys::J), IE_Pressed, this, &ASetCharacter::TestIncomingAttack, false);
+	}
+#endif
+}
+
+void ASetCharacter::TestDeath(FKey Key, FInputActionValue Value)
+{
+	Die();
+}
+
+void ASetCharacter::TestIncomingAttack(FKey Key, FInputActionValue Value)
+{
+	if (bIsDead)
+	{
+		return;
+	}
+	TestAttackOrigin = GetActorLocation() + GetActorForwardVector() * 150.f;
+	GetWorldTimerManager().SetTimer(TestAttackTimerHandle, this, &ASetCharacter::DeliverTestAttack, 0.75f, false);
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(7145, 0.75f, FColor::White, TEXT("Test attack in 0.75 seconds"));
+	}
+}
+
+void ASetCharacter::DeliverTestAttack()
+{
+	if (bIsDead)
+	{
+		return;
+	}
+	FHitResult Hit;
+	Hit.Location = GetActorLocation();
+	Hit.ImpactPoint = Hit.Location;
+	UGameplayStatics::ApplyPointDamage(this, 10.f, (GetActorLocation() - TestAttackOrigin).GetSafeNormal(),
+		Hit, nullptr, nullptr, UDamageType::StaticClass());
 }
 
 void ASetCharacter::DodgeSprintPressed()
 {
-	if (bDodgeSprintHeld)
+	if (bIsDead || bDodgeSprintHeld)
 	{
 		return;
 	}
 
 	bDodgeSprintHeld = true;
+	if (StaffCombat->IsGuarding())
+	{
+		RefreshGuardMovementSpeed();
+		return;
+	}
 	StartDodge();
 	GetWorldTimerManager().SetTimer(SprintHoldTimerHandle, this, &ASetCharacter::StartSprinting,
 		FMath::Max(0.01f, SprintHoldThreshold), false);
@@ -170,11 +353,12 @@ void ASetCharacter::DodgeSprintReleased()
 	bDodgeSprintHeld = false;
 	GetWorldTimerManager().ClearTimer(SprintHoldTimerHandle);
 	StopSprinting();
+	RefreshGuardMovementSpeed();
 }
 
 void ASetCharacter::StartSprinting()
 {
-	if (!bDodgeSprintHeld || bIsSprinting || bIsDodging || StaffCombat->IsAttacking())
+	if (bIsDead || !bDodgeSprintHeld || bIsSprinting || bIsDodging || StaffCombat->IsAttacking() || StaffCombat->IsGuarding())
 	{
 		return;
 	}
@@ -198,8 +382,9 @@ void ASetCharacter::StopSprinting()
 
 void ASetCharacter::TryJump()
 {
-	if (!bIsDodging && !StaffCombat->IsAttacking())
+	if (!bIsDead && !bIsDodging && !StaffCombat->IsAttacking())
 	{
+		StaffCombat->StopGuard();
 		StaffCombat->CancelAttack();
 		Jump();
 	}
@@ -209,12 +394,13 @@ void ASetCharacter::StartDodge()
 {
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
 	UWorld* World = GetWorld();
-	if (!World || !Controller || bIsDodging || !Movement->IsMovingOnGround() ||
+	if (bIsDead || !World || !Controller || bIsDodging || !Movement->IsMovingOnGround() ||
 		World->GetTimeSeconds() < NextDodgeAllowedTime || DodgeDistance <= 0.f || DodgeDuration <= 0.f)
 	{
 		return;
 	}
 
+	StaffCombat->StopGuard();
 	StaffCombat->CancelAttack();
 	FVector DodgeDirection = DesiredMovementDirection.GetSafeNormal2D();
 	if (DodgeDirection.IsNearlyZero())
@@ -285,7 +471,7 @@ void ASetCharacter::EndDodge()
 
 void ASetCharacter::Move(const FInputActionValue& Value)
 {
-	if (!Controller)
+	if (bIsDead || !Controller)
 	{
 		return;
 	}
@@ -430,6 +616,10 @@ AActor* ASetCharacter::FindLockOnTarget(int32 SwitchDirection) const
 
 void ASetCharacter::ToggleLockOn()
 {
+	if (bIsDead)
+	{
+		return;
+	}
 	if (bIsLockedOn)
 	{
 		ClearLockOn();
