@@ -16,6 +16,7 @@ public class ProjectEgypt : ModuleRules
 			"GameplayTasks",
 			"NavigationSystem",
 			"EnhancedInput",
+			"UMG",
 		});
 
 		PublicIncludePaths.Add(ModuleDirectory);
