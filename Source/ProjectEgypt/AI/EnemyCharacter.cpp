@@ -25,6 +25,9 @@ AEnemyCharacter::AEnemyCharacter()
 	AIControllerClass = AEnemyAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 
+	//every enemy has this tag inherently, so player camera view can lock onto them
+	Tags.AddUnique(FName(TEXT("LockOnTarget")));
+
 	bUseControllerRotationYaw = false;
 	GetCharacterMovement()->bUseControllerDesiredRotation = true;
 	GetCharacterMovement()->RotationRate = FRotator(0.f, 360.f, 0.f);
@@ -57,6 +60,12 @@ void AEnemyCharacter::OnAbilityStarted_Implementation(const FEnemyAbility& Abili
 void AEnemyCharacter::OnAbilityHit_Implementation(const FEnemyAbility& Ability)
 {
 	UE_LOG(LogProjectEgyptAI, Log, TEXT("%s ability %s Hit"), *GetName(),  *Ability.AbilityName.ToString());
+}
+
+void AEnemyCharacter::OnAbilityInterrupted_Implementation(const FEnemyAbility& Ability)
+{
+	UE_LOG(LogProjectEgyptAI, Log, TEXT("%s ability %s Interrupted"), *GetName(), *Ability.AbilityName.ToString());
+	StopAnimMontage(Ability.Montage);
 }
 
 bool AEnemyCharacter::IsInParryWindow() const 

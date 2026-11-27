@@ -28,6 +28,10 @@ public:
 	UFUNCTION(BlueprintNativeEvent, Category = "AI|Combat")
 	void OnAbilityHit(const FEnemyAbility& Ability);
 
+	//called by controller when the ability is interrupted
+	UFUNCTION(BlueprintNativeEvent, Category = "AI|Combat")
+	void OnAbilityInterrupted(const FEnemyAbility& Ability);
+
 	// for the player's parry code: true while this enemy's ability is in its Active phase, so a parry right now counts
 	// false when the enemy isn't attacking or isn't controlled by an AEnemyAIController
 	UFUNCTION(BlueprintPure, Category = "AI|Combat")
