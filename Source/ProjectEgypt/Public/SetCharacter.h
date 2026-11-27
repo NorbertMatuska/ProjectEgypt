@@ -15,6 +15,9 @@ class UStaffCombatComponent;
 struct FInputActionValue;
 struct FKey;
 
+class UResourceComponent;
+class UHealthComponent;
+
 UCLASS()
 class PROJECTEGYPT_API ASetCharacter : public ACharacter
 {
@@ -147,6 +150,12 @@ protected:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Lock On")
 	TWeakObjectPtr<AActor> LockOnTarget;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = Default, meta = (AllowPrivateAccess = "true"))
+	UHealthComponent* HealthComponent;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = Default, meta = (AllowPrivateAccess = "true"))
+	UResourceComponent* ManaComponent;
+
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Lock On|Animation")
 	bool bUseLockOnLocomotion = false;
 
@@ -155,7 +164,7 @@ protected:
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Lock On|Animation")
 	float LockOnLocomotionPlayRate = 1.f;
-
+	
 private:
 	friend class FStaffParryTest;
 
