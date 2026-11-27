@@ -15,6 +15,9 @@ class UStaffCombatComponent;
 struct FInputActionValue;
 struct FKey;
 
+class UResourceComponent;
+class UHealthComponent;
+
 UCLASS()
 class PROJECTEGYPT_API ASetCharacter : public ACharacter
 {
@@ -25,8 +28,11 @@ public:
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void Tick(float DeltaTime) override;
 	virtual void UnPossessed() override;
+	virtual float TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 	bool CanStartStaffAttack() const;
 	void PrepareForStaffAttack();
+	void BeginGuardMovement();
+	void EndGuardMovement();
 	void RefreshMovementFacing();
 	UStaticMeshComponent* GetStaffMesh() const { return Staff; }
 
@@ -63,6 +69,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Debug", meta = (DisplayName = "Enable Death Test (K)"))
 	bool bEnableDeathTest = true;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Debug", meta = (DisplayName = "Enable Parry Test (J)"))
+	bool bEnableParryTest = true;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;
 
@@ -83,6 +92,9 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement", meta = (ClampMin = "1.0", UIMin = "1.0"))
 	float SprintSpeedMultiplier = 1.5f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement|Guard", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float GuardWalkSpeedMultiplier = 0.5f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement", meta = (ClampMin = "0.01", Units = "s"))
 	float SprintHoldThreshold = 0.2f;
@@ -138,8 +150,28 @@ protected:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Lock On")
 	TWeakObjectPtr<AActor> LockOnTarget;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = Default, meta = (AllowPrivateAccess = "true"))
+	UHealthComponent* HealthComponent;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = Default, meta = (AllowPrivateAccess = "true"))
+	UResourceComponent* ManaComponent;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Lock On|Animation")
+	bool bUseLockOnLocomotion = false;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Lock On|Animation")
+	FRotator LockOnLowerBodyRotation = FRotator::ZeroRotator;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Lock On|Animation")
+	float LockOnLocomotionPlayRate = 1.f;
+	
 private:
+	friend class FStaffParryTest;
+
+	void RefreshGuardMovementSpeed();
 	void TestDeath(FKey Key, FInputActionValue Value);
+	void TestIncomingAttack(FKey Key, FInputActionValue Value);
+	void DeliverTestAttack();
 	void Move(const FInputActionValue& Value);
 	void StopMoving();
 	void Look(const FInputActionValue& Value);
@@ -153,6 +185,7 @@ private:
 	void ToggleLockOn();
 	void ClearLockOn();
 	void UpdateLockOn(float DeltaTime);
+	void UpdateLockOnLocomotion(float DeltaTime);
 	void UpdateTargetSwitchInput();
 	AActor* FindLockOnTarget(int32 SwitchDirection = 0) const;
 	bool IsValidLockOnTarget(const AActor* Target) const;
@@ -160,12 +193,16 @@ private:
 	FVector GetLockOnTargetPoint(const AActor* Target) const;
 
 	float WalkSpeedBeforeSprint = 0.f;
+	float WalkSpeedBeforeGuard = 0.f;
+	bool bGuardMovementActive = false;
 	FVector DesiredMovementDirection = FVector::ZeroVector;
 	bool bDodgeSprintHeld = false;
 	FTimerHandle SprintHoldTimerHandle;
 	float NextDodgeAllowedTime = 0.f;
 	uint16 DodgeRootMotionSourceID = 0;
 	FTimerHandle DodgeTimerHandle;
+	FTimerHandle TestAttackTimerHandle;
+	FVector TestAttackOrigin = FVector::ZeroVector;
 	float LockOnObstructedTime = 0.f;
 	float TargetSwitchMouseTravel = 0.f;
 	float LastTargetSwitchMouseDirection = 0.f;
