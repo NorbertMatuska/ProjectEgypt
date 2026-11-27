@@ -5,6 +5,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "UObject/ConstructorHelpers.h"
 #include "ProjectEgypt.h"
+#include "Animation/AnimMontage.h"
 
 
 namespace
@@ -23,6 +24,9 @@ AEnemyCharacter::AEnemyCharacter()
 {
 	AIControllerClass = AEnemyAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
+
+	//every enemy has this tag inherently, so player camera view can lock onto them
+	Tags.AddUnique(FName(TEXT("LockOnTarget")));
 
 	bUseControllerRotationYaw = false;
 	GetCharacterMovement()->bUseControllerDesiredRotation = true;
@@ -50,11 +54,18 @@ AEnemyCharacter::AEnemyCharacter()
 void AEnemyCharacter::OnAbilityStarted_Implementation(const FEnemyAbility& Ability)
 {
 	UE_LOG(LogProjectEgyptAI, Log, TEXT("%s ability %s Started"), *GetName(), *Ability.AbilityName.ToString());
+	PlayAnimMontage(Ability.Montage, Ability.MontagePlayRate, NAME_None);
 }
 
 void AEnemyCharacter::OnAbilityHit_Implementation(const FEnemyAbility& Ability)
 {
 	UE_LOG(LogProjectEgyptAI, Log, TEXT("%s ability %s Hit"), *GetName(),  *Ability.AbilityName.ToString());
+}
+
+void AEnemyCharacter::OnAbilityInterrupted_Implementation(const FEnemyAbility& Ability)
+{
+	UE_LOG(LogProjectEgyptAI, Log, TEXT("%s ability %s Interrupted"), *GetName(), *Ability.AbilityName.ToString());
+	StopAnimMontage(Ability.Montage);
 }
 
 bool AEnemyCharacter::IsInParryWindow() const 

@@ -260,6 +260,16 @@ void AEnemyAIController::SetAwareness(EEnemyAwareness NewAwareness)
 		return;
 	}
 
+	const EEnemyAwareness OldAwareness = Awareness;
+
+	if (OldAwareness == EEnemyAwareness::Attacking && AbilityPhase != EAbilityPhase::None) {
+		const FEnemyAbility* CurrentAbility = GetCurrentAbility();
+		AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn());
+		if (Enemy && CurrentAbility) {
+			Enemy->OnAbilityInterrupted(*CurrentAbility);
+		}
+	}
+
 	Awareness = NewAwareness;
 
 	// only stare at the player while we can actually see them
