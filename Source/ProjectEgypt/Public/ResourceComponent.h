@@ -16,10 +16,11 @@ class PROJECTEGYPT_API UResourceComponent : public UActorComponent
 	GENERATED_BODY()
 
 	UPROPERTY()
-	float ResourceValue;
+	float ResourceValue = 0.f;
 
-	UPROPERTY(EditDefaultsOnly, Category = "Default")
-	float MaxResourceValue;
+protected:
+	UPROPERTY(EditDefaultsOnly, Category = "Default", meta = (ClampMin = "0.0"))
+	float MaxResourceValue = 100.f;
 
 public:	
 	// Sets default values for this component's properties

@@ -16,7 +16,8 @@ enum class EEnemyAwareness : uint8
 	Unaware,	// has never seen the player, or forgot about them
 	Searching,	// lost sight, remembers the last known location
 	Alerted,	// player currently in sight
-	Attacking	// currently attacking player
+	Attacking,	// currently attacking player
+	Staggered
 };
 
 UENUM()
@@ -62,6 +63,13 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "AI|Combat")
 	void NotifyParried();
+
+	void StopForDeath();
+	bool TryStartHitReaction(float Duration);
+	void NotifyDamagedBy(AActor* Attacker);
+
+	UFUNCTION(BlueprintPure, Category = "AI|Combat")
+	bool IsAttackCommitted() const;
 
 protected:
 	// called when this controller takes control of a pawn
@@ -151,6 +159,25 @@ protected:
 	const FEnemyAbility* GetCurrentAbility() const;
 
 private:
+	friend class FEnemyMeleeTest;
+	friend class FEnemyHitReactionTest;
+	friend class FEnemyReactionAnimationTest;
+	friend class FEnemyChaseTest;
+	friend class FEnemyAttackMovementTest;
+	void StartAttackMovement(const FEnemyAbility& Ability);
+	void UpdateAttackMovement(float DeltaSeconds, const FEnemyAbility& Ability);
+	void StopAttackMovement();
+	uint16 AttackRootMotionSourceID = 0;
+	bool bAttackDirectionCommitted = false;
+	FVector CommittedAttackDirection = FVector::ZeroVector;
+	FVector PreviousAttackLocation = FVector::ZeroVector;
+	float CommittedDistanceMoved = 0.f;
+	FAIMoveRequest BuildChaseMoveRequest(AActor* Target) const;
+	void ChaseTarget();
+
+	EEnemyAwareness AwarenessAfterHitReaction = EEnemyAwareness::Unaware;
+	float HitReactionTimeRemaining = 0.f;
+
 	EEnemyAwareness Awareness = EEnemyAwareness::Unaware;
 
 	// weak pointer so we don't keep the player alive if they get destroyed, e.g. on death/respawn.

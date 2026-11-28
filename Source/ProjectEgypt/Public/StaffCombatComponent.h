@@ -51,6 +51,7 @@ public:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 	void BindInput(UEnhancedInputComponent* Input);
+	FName GetAnimationSlot() const { return AnimationSlot; }
 	void SetMovementIntent(bool bWantsToMove);
 
 	UFUNCTION(BlueprintCallable, Category = "Staff Combat")
@@ -114,6 +115,15 @@ public:
 	float HitRadius = 4.f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hits")
+	bool bUseForgivingHitDetection = true;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hits", meta = (ClampMin = "1.0", Units = "cm"))
+	float AttackReach = 160.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hits", meta = (ClampMin = "0.0", ClampMax = "180.0", Units = "deg"))
+	float AttackHalfAngle = 60.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hits")
 	FName DamageableTargetTag = TEXT("LockOnTarget");
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Debug")
@@ -126,10 +136,14 @@ public:
 	FStaffHitEvent OnStaffHit;
 
 private:
+	friend class FCombatHealthTest;
+	friend class FCombatHitDetectionTest;
+
 	bool StartStep(int32 StepIndex);
 	float GetStepProgress() const;
 	void FinishCombo(bool bStopAnimation, bool bAllowContinuation = false);
 	void TraceStaffHits(bool bFirstActiveFrame);
+	void TraceForwardHits();
 	void ProcessHit(const FHitResult& Hit);
 
 	UPROPERTY(Transient)
@@ -144,6 +158,7 @@ private:
 	double PerfectParryExpiresAt = 0.0;
 	bool bNextHitBuffered = false;
 	bool bHitWindowWasActive = false;
+	float PreviousStepProgress = 0.f;
 	bool bHasMovementIntent = false;
 	int32 NextComboStep = INDEX_NONE;
 	double ComboExpiresAt = 0.0;

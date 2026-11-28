@@ -2,4 +2,29 @@
 
 
 #include "HealthComponent.h"
+#include "GameFramework/Actor.h"
+
+void UHealthComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	GetOwner()->OnTakeAnyDamage.AddUniqueDynamic(this, &UHealthComponent::HandleDamage);
+}
+
+void UHealthComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (AActor* Owner = GetOwner())
+	{
+		Owner->OnTakeAnyDamage.RemoveDynamic(this, &UHealthComponent::HandleDamage);
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
+void UHealthComponent::HandleDamage(AActor* DamagedActor, float Damage, const UDamageType* DamageType,
+	AController* InstigatedBy, AActor* DamageCauser)
+{
+	if (FMath::IsFinite(Damage) && Damage > 0.f && GetResourceValue() > 0.f)
+	{
+		UpdateResourceValue(-Damage);
+	}
+}
 

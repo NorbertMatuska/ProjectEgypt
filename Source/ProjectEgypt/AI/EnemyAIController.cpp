@@ -1,11 +1,13 @@
 #include "AI/EnemyAIController.h"
 #include "AI/EnemyCharacter.h"
+#include "SetCharacter.h"
 #include "ProjectEgypt.h"
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AISenseConfig_Sight.h"
 #include "Navigation/PathFollowingComponent.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/RootMotionSource.h"
 #include "DrawDebugHelpers.h"
 
 AEnemyAIController::AEnemyAIController()
@@ -59,6 +61,12 @@ void AEnemyAIController::OnPossess(APawn* InPawn)
 
 void AEnemyAIController::HandleTargetPerceptionUpdated(AActor* Actor, FAIStimulus Stimulus)
 {
+	const AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn());
+	const ASetCharacter* Player = Cast<ASetCharacter>(Actor);
+	if (!Enemy || Enemy->IsDead() || (Player && Player->IsDead()))
+	{
+		return;
+	}
 	// ignore anything that isn't the player
 	const APawn* SensedPawn = Cast<APawn>(Actor);
 	if (!SensedPawn || !SensedPawn->IsPlayerControlled())
@@ -72,19 +80,52 @@ void AEnemyAIController::HandleTargetPerceptionUpdated(AActor* Actor, FAIStimulu
 		TargetActor = Actor;
 		LastKnownTargetLocation = Stimulus.StimulusLocation;
 		TimeSinceLostSight = 0.f;
-		SetAwareness(EEnemyAwareness::Alerted);
+		if (Awareness == EEnemyAwareness::Staggered)
+		{
+			AwarenessAfterHitReaction = EEnemyAwareness::Alerted;
+		}
+		else
+		{
+			SetAwareness(EEnemyAwareness::Alerted);
+		}
 	}
 	else if (TargetActor == Actor)
 	{
 		// player that was tracked left view. StimulusLocation is where they were last seen, start searching there
 		LastKnownTargetLocation = Stimulus.StimulusLocation;
-		SetAwareness(EEnemyAwareness::Searching);
+		if (Awareness == EEnemyAwareness::Staggered)
+		{
+			AwarenessAfterHitReaction = EEnemyAwareness::Searching;
+		}
+		else
+		{
+			SetAwareness(EEnemyAwareness::Searching);
+		}
 	}
 }
 
 void AEnemyAIController::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	const AEnemyCharacter* ControlledEnemy = Cast<AEnemyCharacter>(GetPawn());
+	if (!ControlledEnemy || ControlledEnemy->IsDead())
+	{
+		return;
+	}
+	if (const ASetCharacter* Player = Cast<ASetCharacter>(TargetActor.Get()); Player && Player->IsDead())
+	{
+		TargetActor.Reset();
+		if (Awareness == EEnemyAwareness::Staggered)
+		{
+			AwarenessAfterHitReaction = EEnemyAwareness::Unaware;
+		}
+		else
+		{
+			StopMovement();
+			SetAwareness(EEnemyAwareness::Unaware);
+			return;
+		}
+	}
 
 	for (float& Cooldown : AbilityCooldowns)
 	{
@@ -95,6 +136,14 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 	// tick only handles what needs to happen continuously, plus the timeout back to unaware
 	switch (Awareness)
 	{
+	case EEnemyAwareness::Staggered:
+		HitReactionTimeRemaining -= DeltaSeconds;
+		if (HitReactionTimeRemaining <= 0.f)
+		{
+			SetAwareness(AwarenessAfterHitReaction);
+		}
+		break;
+
 	case EEnemyAwareness::Alerted:
 		// while we can see the player, keep their location fresh and keep the pawn facing them
 		// SetFocus works together with bUseControllerDesiredRotation on the character to turn it
@@ -115,10 +164,7 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 			// so if the player stepped away again we have to start a new chase
 			if (GetMoveStatus() == EPathFollowingStatus::Idle && GetPawn())
 			{
-				if (FVector::Dist(GetPawn()->GetActorLocation(), LastKnownTargetLocation) > ChaseAcceptanceRadius)
-				{
-					MoveToActor(Target, ChaseAcceptanceRadius);
-				}
+				ChaseTarget();
 			}
 		}
 		break;
@@ -131,6 +177,7 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 				SetAwareness(EEnemyAwareness::Alerted);
 				break;
 			}
+			UpdateAttackMovement(DeltaSeconds, *Ability);
 
 			switch (AbilityPhase) {
 				case EAbilityPhase::Windup:
@@ -138,7 +185,7 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 						PhaseTimeRemaining -= DeltaSeconds;
 						if (PhaseTimeRemaining <= 0) {
 							AbilityPhase = EAbilityPhase::Active;
-							PhaseTimeRemaining = Ability->ActiveTime;
+							PhaseTimeRemaining = Ability->GetActiveDuration();
 
 							// after the phase is set, NotifyParried ignores calls outside the parry window
 							if (bDebugAutoParry)
@@ -160,8 +207,13 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 								Enemy->OnAbilityHit(*Ability);
 								UE_LOG(LogProjectEgyptAI, Log, TEXT("%s uses %s"), *GetNameSafe(GetPawn()), *Ability->AbilityName.ToString());
 							}
+							if (Awareness != EEnemyAwareness::Attacking || AbilityPhase != EAbilityPhase::Active)
+							{
+								break;
+							}
 							AbilityPhase = EAbilityPhase::Recovery;
-							PhaseTimeRemaining = Ability->RecoveryTime;
+							PhaseTimeRemaining = Ability->GetRecoveryDuration();
+							StopAttackMovement();
 						}
 						break;
 					}
@@ -235,6 +287,7 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 		const FColor Color = Awareness == EEnemyAwareness::Alerted ? FColor::Red
 			: Awareness == EEnemyAwareness::Attacking ? FColor::Magenta
 			: Awareness == EEnemyAwareness::Searching ? FColor::Yellow
+			: Awareness == EEnemyAwareness::Staggered ? FColor::Orange
 			: FColor::Green;
 
 		// DrawDebugCone expects angles in radians, our property is in degrees.
@@ -261,6 +314,10 @@ void AEnemyAIController::SetAwareness(EEnemyAwareness NewAwareness)
 	}
 
 	const EEnemyAwareness OldAwareness = Awareness;
+	if (NewAwareness != EEnemyAwareness::Attacking)
+	{
+		StopAttackMovement();
+	}
 
 	if (OldAwareness == EEnemyAwareness::Attacking && AbilityPhase != EAbilityPhase::None) {
 		const FEnemyAbility* CurrentAbility = GetCurrentAbility();
@@ -297,10 +354,7 @@ void AEnemyAIController::EnterAwarenessState(EEnemyAwareness NewAwareness)
 	case EEnemyAwareness::Alerted:
 		// run at the player, the path following keeps updating the goal as the player moves
 		SetMovementSpeed(ChaseSpeed);
-		if (AActor* Target = TargetActor.Get())
-		{
-			MoveToActor(Target, ChaseAcceptanceRadius);
-		}
+		ChaseTarget();
 		break;
 
 	case EEnemyAwareness::Attacking:
@@ -313,10 +367,11 @@ void AEnemyAIController::EnterAwarenessState(EEnemyAwareness NewAwareness)
 			if (const FEnemyAbility* Ability = GetCurrentAbility()) 
 			{
 				AbilityPhase = EAbilityPhase::Windup;
-				PhaseTimeRemaining = Ability->WindupTime;
+				PhaseTimeRemaining = Ability->GetWindupDuration();
 				bWasParried = false;
 				AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn());
 				Enemy->OnAbilityStarted(*Ability);
+				StartAttackMovement(*Ability);
 			}
 		}
 		else 
@@ -347,6 +402,18 @@ void AEnemyAIController::EnterAwarenessState(EEnemyAwareness NewAwareness)
 		// Unaware: patrol between points, if any exist, otherwise stand still
 		bWaitingAtPatrolPoint = false;
 		MoveToCurrentPatrolPoint();
+		break;
+
+	case EEnemyAwareness::Staggered:
+		StopMovement();
+		if (AActor* Target = TargetActor.Get())
+		{
+			SetFocus(Target);
+		}
+		if (ACharacter* ControlledCharacter = Cast<ACharacter>(GetPawn()))
+		{
+			ControlledCharacter->GetCharacterMovement()->StopMovementImmediately();
+		}
 		break;
 	}
 }
@@ -432,12 +499,227 @@ const FEnemyAbility* AEnemyAIController::GetCurrentAbility() const
 	return nullptr;
 }
 
+FAIMoveRequest AEnemyAIController::BuildChaseMoveRequest(AActor* Target) const
+{
+	float Acceptance = FMath::Max(1.f, ChaseAcceptanceRadius);
+	if (const AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn()))
+	{
+		for (const FEnemyAbility& Ability : Enemy->GetAbilities())
+		{
+			if (Ability.MaxRange > 0.f)
+			{
+				Acceptance = FMath::Min(Acceptance, FMath::Max(1.f, Ability.MaxRange * 0.8f));
+			}
+		}
+	}
+	FAIMoveRequest Request;
+	Request.SetGoalActor(Target);
+	Request.SetAcceptanceRadius(Acceptance);
+	Request.SetReachTestIncludesAgentRadius(false);
+	Request.SetReachTestIncludesGoalRadius(false);
+	Request.SetUsePathfinding(true);
+	Request.SetAllowPartialPath(true);
+	return Request;
+}
+
+void AEnemyAIController::ChaseTarget()
+{
+	if (AActor* Target = TargetActor.Get())
+	{
+		MoveTo(BuildChaseMoveRequest(Target));
+	}
+}
+
+void AEnemyAIController::StartAttackMovement(const FEnemyAbility& Ability)
+{
+	StopAttackMovement();
+	bAttackDirectionCommitted = false;
+	CommittedDistanceMoved = 0.f;
+	ACharacter* ControlledCharacter = Cast<ACharacter>(GetPawn());
+	if (!ControlledCharacter || (Ability.WindupTrackingSpeed <= 0.f && Ability.CommittedAdvanceDistance <= 0.f))
+	{
+		return;
+	}
+	PreviousAttackLocation = ControlledCharacter->GetActorLocation();
+	TSharedPtr<FRootMotionSource_ConstantForce> Motion = MakeShared<FRootMotionSource_ConstantForce>();
+	Motion->InstanceName = TEXT("EnemyAttackAdvance");
+	Motion->Priority = 100;
+	Motion->AccumulateMode = ERootMotionAccumulateMode::Override;
+	Motion->bInLocalSpace = false;
+	Motion->Duration = FMath::Max(0.05f, Ability.GetWindupDuration() + Ability.GetActiveDuration() + 0.1f);
+	Motion->Force = FVector::ZeroVector;
+	Motion->Settings.SetFlag(ERootMotionSourceSettingsFlags::IgnoreZAccumulate);
+	Motion->FinishVelocityParams.Mode = ERootMotionFinishVelocityMode::ClampVelocity;
+	Motion->FinishVelocityParams.ClampVelocity = 0.f;
+	AttackRootMotionSourceID = ControlledCharacter->GetCharacterMovement()->ApplyRootMotionSource(Motion);
+}
+
+void AEnemyAIController::UpdateAttackMovement(float DeltaSeconds, const FEnemyAbility& Ability)
+{
+	ACharacter* ControlledCharacter = Cast<ACharacter>(GetPawn());
+	AActor* Target = TargetActor.Get();
+	if (!ControlledCharacter || !Target || AttackRootMotionSourceID == 0 ||
+		(AbilityPhase != EAbilityPhase::Windup && AbilityPhase != EAbilityPhase::Active))
+	{
+		return;
+	}
+	const TSharedPtr<FRootMotionSource> Source = ControlledCharacter->GetCharacterMovement()->GetRootMotionSourceByID(AttackRootMotionSourceID);
+	if (!Source.IsValid())
+	{
+		AttackRootMotionSourceID = 0;
+		return;
+	}
+	FRootMotionSource_ConstantForce* Motion = static_cast<FRootMotionSource_ConstantForce*>(Source.Get());
+	const FVector Location = ControlledCharacter->GetActorLocation();
+	if (bAttackDirectionCommitted)
+	{
+		CommittedDistanceMoved += FVector::Dist2D(Location, PreviousAttackLocation);
+	}
+	PreviousAttackLocation = Location;
+	const FVector ToTarget = Target->GetActorLocation() - Location;
+	const float Spacing = FMath::Max(0.f, Ability.MaxRange * 0.6f);
+	if (IsAttackCommitted())
+	{
+		if (!bAttackDirectionCommitted)
+		{
+			bAttackDirectionCommitted = true;
+			CommittedAttackDirection = ControlledCharacter->GetActorForwardVector().GetSafeNormal2D();
+			ClearFocus(EAIFocusPriority::Gameplay);
+			SetControlRotation(ControlledCharacter->GetActorRotation());
+		}
+		const float Remaining = FMath::Max(0.f, Ability.CommittedAdvanceDistance - CommittedDistanceMoved);
+		float Step = FMath::Min(Remaining, Ability.CommittedAdvanceDistance /
+			FMath::Max(0.05f, Ability.UninterruptibleTimeBeforeImpact) * FMath::Max(0.f, DeltaSeconds));
+		if (FVector::DotProduct(ToTarget.GetSafeNormal2D(), CommittedAttackDirection) > 0.5f)
+		{
+			Step = FMath::Min(Step, FMath::Max(0.f, ToTarget.Size2D() - Spacing));
+		}
+		Motion->Force = CommittedAttackDirection * (Step / FMath::Max(0.001f, DeltaSeconds));
+	}
+	else
+	{
+		SetFocus(Target);
+		const float Speed = FMath::Min(FMath::Max(0.f, Ability.WindupTrackingSpeed),
+			FMath::Max(0.f, ToTarget.Size2D() - Spacing) / FMath::Max(0.001f, DeltaSeconds));
+		Motion->Force = ToTarget.GetSafeNormal2D() * Speed;
+	}
+}
+
+void AEnemyAIController::StopAttackMovement()
+{
+	if (AttackRootMotionSourceID != 0)
+	{
+		if (ACharacter* ControlledCharacter = Cast<ACharacter>(GetPawn()))
+		{
+			ControlledCharacter->GetCharacterMovement()->RemoveRootMotionSourceByID(AttackRootMotionSourceID);
+			ControlledCharacter->GetCharacterMovement()->StopMovementImmediately();
+		}
+		AttackRootMotionSourceID = 0;
+	}
+}
+
+bool AEnemyAIController::IsAttackCommitted() const
+{
+	if (Awareness != EEnemyAwareness::Attacking)
+	{
+		return false;
+	}
+	if (const FEnemyAbility* Ability = GetCurrentAbility())
+	{
+		const float Protection = FMath::Max(0.f, Ability->UninterruptibleTimeBeforeImpact);
+		if (AbilityPhase == EAbilityPhase::Windup)
+		{
+			return PhaseTimeRemaining + Ability->GetActiveDuration() <= Protection;
+		}
+		if (AbilityPhase == EAbilityPhase::Active)
+		{
+			return PhaseTimeRemaining <= Protection;
+		}
+	}
+	return false;
+}
+
+void AEnemyAIController::NotifyDamagedBy(AActor* Attacker)
+{
+	ASetCharacter* Player = Cast<ASetCharacter>(Attacker);
+	const AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn());
+	if (!IsValid(Player) || Player->IsDead() || !Enemy || Enemy->IsDead())
+	{
+		return;
+	}
+	TargetActor = Player;
+	LastKnownTargetLocation = Player->GetActorLocation();
+	TimeSinceLostSight = 0.f;
+	if (Awareness == EEnemyAwareness::Staggered)
+	{
+		AwarenessAfterHitReaction = EEnemyAwareness::Alerted;
+	}
+	else if (Awareness != EEnemyAwareness::Attacking)
+	{
+		SetAwareness(EEnemyAwareness::Alerted);
+	}
+	SetFocus(Player);
+}
+
+bool AEnemyAIController::TryStartHitReaction(float Duration)
+{
+	const AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn());
+	if (!Enemy || Enemy->IsDead() || Awareness == EEnemyAwareness::Staggered || IsAttackCommitted())
+	{
+		return false;
+	}
+	if (const FEnemyAbility* Ability = GetCurrentAbility(); Ability && AbilityCooldowns.IsValidIndex(CurrentAbilityIndex))
+	{
+		AbilityCooldowns[CurrentAbilityIndex] = FMath::Max(AbilityCooldowns[CurrentAbilityIndex], Ability->Cooldown);
+	}
+	AwarenessAfterHitReaction = Awareness == EEnemyAwareness::Searching ? EEnemyAwareness::Searching :
+		TargetActor.IsValid() ? EEnemyAwareness::Alerted : EEnemyAwareness::Unaware;
+	HitReactionTimeRemaining = FMath::Max(0.05f, Duration);
+	SetAwareness(EEnemyAwareness::Staggered);
+	return true;
+}
+
+void AEnemyAIController::StopForDeath()
+{
+	StopAttackMovement();
+	if (const FEnemyAbility* Ability = GetCurrentAbility(); Ability && AbilityPhase != EAbilityPhase::None)
+	{
+		if (AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn()))
+		{
+			Enemy->OnAbilityInterrupted(*Ability);
+		}
+	}
+	AbilityPhase = EAbilityPhase::None;
+	CurrentAbilityIndex = INDEX_NONE;
+	TargetActor.Reset();
+	HitReactionTimeRemaining = 0.f;
+	Awareness = EEnemyAwareness::Unaware;
+	StopMovement();
+	ClearFocus(EAIFocusPriority::Gameplay);
+	PerceptionComponent->OnTargetPerceptionUpdated.RemoveDynamic(this, &AEnemyAIController::HandleTargetPerceptionUpdated);
+	PerceptionComponent->Deactivate();
+	SetActorTickEnabled(false);
+}
+
 bool AEnemyAIController::IsInParryWindow() const{
 	return (Awareness == EEnemyAwareness::Attacking && AbilityPhase == EAbilityPhase::Active);
 }
 
 void AEnemyAIController::NotifyParried() {
-	if (IsInParryWindow()) {
+	if (IsInParryWindow() && !bWasParried) {
+		StopAttackMovement();
 		bWasParried = true;
+		if (const FEnemyAbility* Ability = GetCurrentAbility())
+		{
+			const float RecoveryTime = Ability->GetRecoveryDuration();
+			AbilityPhase = EAbilityPhase::Recovery;
+			PhaseTimeRemaining = RecoveryTime;
+			if (AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn()))
+			{
+				Enemy->OnAbilityInterrupted(*Ability);
+				PhaseTimeRemaining = FMath::Max(PhaseTimeRemaining, Enemy->GetHitReactionDuration());
+				Enemy->ReactToPerfectParry();
+			}
+		}
 	}
 }

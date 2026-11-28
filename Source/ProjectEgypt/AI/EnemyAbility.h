@@ -25,9 +25,18 @@ struct PROJECTEGYPT_API FEnemyAbility
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability", meta = (ClampMin = "0.0"))
 	float MaxRange = 150.f;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability", meta = (ClampMin = "0.0"))
+	float Damage = 10.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability", meta = (ClampMin = "0.0", ClampMax = "180.0", Units = "deg"))
+	float AttackHalfAngle = 60.f;
+
 	// how long (in seconds) the enemy winds up before the ability lands
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability", meta = (ClampMin = "0.0"))
 	float WindupTime = 0.3f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability", meta = (ClampMin = "0.0", Units = "s"))
+	float UninterruptibleTimeBeforeImpact = 0.2f;
 
 	// how long (in seconds) the swing/cast lasts after the windup, it is also the parry/dodge window
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability", meta = (ClampMin = "0.0"))
@@ -46,4 +55,15 @@ struct PROJECTEGYPT_API FEnemyAbility
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability", meta = (ClampMin = "0.1"))
 	float MontagePlayRate = 1.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Movement", meta = (ClampMin = "0.0", Units = "cm/s"))
+	float WindupTrackingSpeed = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Movement", meta = (ClampMin = "0.0", Units = "cm"))
+	float CommittedAdvanceDistance = 0.f;
+
+	float GetPlayRate() const { return FMath::Max(0.1f, MontagePlayRate); }
+	float GetWindupDuration() const { return FMath::Max(0.f, WindupTime) / GetPlayRate(); }
+	float GetActiveDuration() const { return FMath::Max(0.f, ActiveTime) / GetPlayRate(); }
+	float GetRecoveryDuration() const { return FMath::Max(0.f, RecoveryTime) / GetPlayRate(); }
 };

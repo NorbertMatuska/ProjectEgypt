@@ -1,6 +1,7 @@
 #include "StaffCombatComponent.h"
 
 #include "SetCharacter.h"
+#include "AI/EnemyCharacter.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequenceBase.h"
@@ -10,6 +11,7 @@
 #include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "Engine/OverlapResult.h"
 #include "EnhancedInputComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/DamageType.h"
@@ -136,6 +138,13 @@ EStaffDefenseResult UStaffCombatComponent::ResolveIncomingAttack(const FVector& 
 			Result == EStaffDefenseResult::Guarded ? FColor::Yellow : FColor::Red;
 		GEngine->AddOnScreenDebugMessage(7144, 2.f, Color, Message);
 	}
+	if (Result == EStaffDefenseResult::PerfectParry)
+	{
+		if (AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(Attacker))
+		{
+			Enemy->NotifyParried();
+		}
+	}
 	OnDefenseResolved.Broadcast(Result, Attacker);
 	return Result;
 }
@@ -202,6 +211,7 @@ bool UStaffCombatComponent::StartStep(int32 StepIndex)
 	ComboHit = StepIndex + 1;
 	bNextHitBuffered = false;
 	bHitWindowWasActive = false;
+	PreviousStepProgress = 0.f;
 	HitTargets.Reset();
 	Character->ConsumeMovementInputVector();
 	Character->GetCharacterMovement()->StopMovementImmediately();
@@ -243,16 +253,26 @@ void UStaffCombatComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	}
 	const FStaffComboStep& Step = Combo[ComboHit - 1];
 	const float Progress = GetStepProgress();
-	const bool bHitActive = Progress >= Step.HitOpen && Progress <= Step.HitClose;
+	const float HitOpen = FMath::Clamp(Step.HitOpen, 0.f, 1.f);
+	const float HitClose = FMath::Clamp(Step.HitClose, HitOpen, 1.f);
+	const bool bHitActive = Progress >= HitOpen && PreviousStepProgress <= HitClose;
 	if (bHitActive)
 	{
-		TraceStaffHits(!bHitWindowWasActive);
+		if (bUseForgivingHitDetection)
+		{
+			TraceForwardHits();
+		}
+		else
+		{
+			TraceStaffHits(!bHitWindowWasActive);
+		}
 		if (!IsAttacking())
 		{
 			return;
 		}
 	}
 	bHitWindowWasActive = bHitActive;
+	PreviousStepProgress = Progress;
 }
 
 void UStaffCombatComponent::FinishCombo(bool bStopAnimation, bool bAllowContinuation)
@@ -296,6 +316,38 @@ void UStaffCombatComponent::CancelAttack()
 	ComboExpiresAt = 0.0;
 }
 
+void UStaffCombatComponent::TraceForwardHits()
+{
+	// keep placeholder swings usable with a wider hit area
+	const FVector Origin = Character->GetActorLocation();
+	const FVector Forward = Character->GetActorForwardVector();
+	const float MinFacingDot = FMath::Cos(FMath::DegreesToRadians(FMath::Clamp(AttackHalfAngle, 0.f, 180.f)));
+	FCollisionObjectQueryParams Objects(ECC_Pawn);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(StaffForwardAttack), false, Character);
+	TArray<FOverlapResult> Overlaps;
+	GetWorld()->OverlapMultiByObjectType(Overlaps, Origin, FQuat::Identity, Objects,
+		FCollisionShape::MakeSphere(FMath::Max(1.f, AttackReach)), Params);
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		AActor* Target = Overlap.GetActor();
+		if (!IsValid(Target) || Target == Character)
+		{
+			continue;
+		}
+		const FVector ToTarget = (Target->GetActorLocation() - Origin).GetSafeNormal2D();
+		if (!ToTarget.IsNearlyZero() && FVector::DotProduct(Forward, ToTarget) < MinFacingDot)
+		{
+			continue;
+		}
+		ProcessHit(FHitResult(Target, Overlap.GetComponent(), Target->GetActorLocation(), -ToTarget));
+	}
+	if (bShowCombatDebug)
+	{
+		DrawDebugCone(GetWorld(), Origin, Forward, AttackReach, FMath::DegreesToRadians(AttackHalfAngle),
+			FMath::DegreesToRadians(30.f), 16, FColor::Orange, false, 0.05f);
+	}
+}
+
 void UStaffCombatComponent::TraceStaffHits(bool bFirstActiveFrame)
 {
 	const UStaticMeshComponent* Staff = Character->GetStaffMesh();
@@ -311,7 +363,7 @@ void UStaffCombatComponent::TraceStaffHits(bool bFirstActiveFrame)
 	auto Sweep = [&](const FVector& Start, const FVector& End)
 	{
 		TArray<FHitResult> Hits;
-		GetWorld()->SweepMultiByChannel(Hits, Start, End, FQuat::Identity, ECC_Visibility, Shape, Params);
+		GetWorld()->SweepMultiByObjectType(Hits, Start, End, FQuat::Identity, FCollisionObjectQueryParams(ECC_Pawn), Shape, Params);
 		for (const FHitResult& Hit : Hits)
 		{
 			ProcessHit(Hit);
@@ -338,10 +390,17 @@ void UStaffCombatComponent::ProcessHit(const FHitResult& Hit)
 {
 	AActor* Target = Hit.GetActor();
 	if (!IsAttacking() || !Combo.IsValidIndex(ComboHit - 1) ||
-		!IsValid(Target) || !Target->ActorHasTag(DamageableTargetTag) || HitTargets.Contains(Target))
+		!IsValid(Target) || !Target->CanBeDamaged() || !Target->ActorHasTag(DamageableTargetTag) || HitTargets.Contains(Target))
 	{
 		return;
 	}
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(StaffHitObstruction), false, Character);
+	Params.AddIgnoredActor(Target);
+	if (GetWorld()->LineTraceTestByChannel(Character->GetActorLocation(), Hit.ImpactPoint, ECC_Visibility, Params))
+	{
+		return;
+	}
+	// each enemy can only take one hit per swing
 	HitTargets.Add(Target);
 	const int32 HitNumber = ComboHit;
 	const float Damage = Combo[ComboHit - 1].Damage;

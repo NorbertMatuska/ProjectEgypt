@@ -7,6 +7,7 @@
 
 class UCameraComponent;
 class UAnimSequence;
+class UAnimMontage;
 class UInputAction;
 class UInputMappingContext;
 class USpringArmComponent;
@@ -42,7 +43,11 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Death")
 	bool IsDead() const { return bIsDead; }
 
+	UFUNCTION(BlueprintPure, Category = "Hit Reaction")
+	bool IsHitReacting() const { return bIsHitReacting; }
+
 protected:
+	virtual void BeginPlay() override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
@@ -62,6 +67,15 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Death")
 	TObjectPtr<UAnimSequence> DeathAnimation;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hit Reaction")
+	TObjectPtr<UAnimSequence> DamageAnimation;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hit Reaction", meta = (ClampMin = "0.05", Units = "s"))
+	float HitReactionDuration = 0.5f;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Hit Reaction")
+	bool bIsHitReacting = false;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Death")
 	bool bIsDead = false;
@@ -129,6 +143,18 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On", meta = (ClampMin = "0.1"))
 	float LockOnCameraInterpSpeed = 8.f;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (Units = "cm"))
+	float LockOnShoulderOffset = 60.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "-45.0", ClampMax = "20.0", Units = "deg"))
+	float LockOnCameraPitch = -12.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "0.0", Units = "s"))
+	float LockOnCameraRecenterDelay = 1.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "0.1"))
+	float LockOnCameraRecenterSpeed = 3.f;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On", meta = (ClampMin = "0.1"))
 	float LockOnTurnInterpSpeed = 12.f;
 
@@ -167,6 +193,15 @@ protected:
 	
 private:
 	friend class FStaffParryTest;
+	friend class FPlayerHitReactionTest;
+	friend class FLockOnCameraTest;
+	friend class FLockOnMovementTest;
+	void StartHitReaction();
+	void EndHitReaction();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimMontage> HitReactionMontage;
+	FTimerHandle HitReactionTimerHandle;
 
 	void RefreshGuardMovementSpeed();
 	void TestDeath(FKey Key, FInputActionValue Value);
@@ -185,6 +220,7 @@ private:
 	void ToggleLockOn();
 	void ClearLockOn();
 	void UpdateLockOn(float DeltaTime);
+	void UpdateLockOnCameraFraming(float DeltaTime);
 	void UpdateLockOnLocomotion(float DeltaTime);
 	void UpdateTargetSwitchInput();
 	AActor* FindLockOnTarget(int32 SwitchDirection = 0) const;
@@ -209,4 +245,8 @@ private:
 	double LastTargetSwitchMouseTime = 0.0;
 	double NextTargetSwitchTime = 0.0;
 	bool bTargetSwitchGestureConsumed = false;
+	bool bLockOnCameraFramingActive = false;
+	FVector SocketOffsetBeforeLockOn = FVector::ZeroVector;
+	float CameraRelativeStrafeInput = 0.f;
+	float LockOnCameraIdleTime = 0.f;
 };

@@ -3,9 +3,12 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "AI/EnemyAbility.h"
+#include "Engine/TimerHandle.h"
 #include "EnemyCharacter.generated.h"
 
 class UStaticMeshComponent;
+class UHealthComponent;
+class UAnimSequence;
 
 //Base class for enemy
 UCLASS()
@@ -15,6 +18,16 @@ class PROJECTEGYPT_API AEnemyCharacter : public ACharacter
 
 public:
 	AEnemyCharacter();
+	virtual float TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
+
+	UFUNCTION(BlueprintCallable, Category = "AI|Death")
+	void Die();
+
+	UFUNCTION(BlueprintPure, Category = "AI|Death")
+	bool IsDead() const { return bIsDead; }
+	float GetHitReactionDuration() const { return FMath::Max(0.05f, HitReactionDuration); }
+	void ReactToPerfectParry();
+
 	const TArray<TObjectPtr<AActor>>& GetPatrolPoints() const { return PatrolPoints; }
 	const TArray<FEnemyAbility>& GetAbilities() const { return Abilities; }
 
@@ -32,6 +45,9 @@ public:
 	UFUNCTION(BlueprintNativeEvent, Category = "AI|Combat")
 	void OnAbilityInterrupted(const FEnemyAbility& Ability);
 
+	UFUNCTION(BlueprintNativeEvent, Category = "AI|Combat")
+	void OnHitReaction();
+
 	// for the player's parry code: true while this enemy's ability is in its Active phase, so a parry right now counts
 	// false when the enemy isn't attacking or isn't controlled by an AEnemyAIController
 	UFUNCTION(BlueprintPure, Category = "AI|Combat")
@@ -43,6 +59,29 @@ public:
 	void NotifyParried();
 
 protected:
+	virtual void BeginPlay() override;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI|Health")
+	TObjectPtr<UHealthComponent> HealthComponent;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Death")
+	TObjectPtr<UAnimSequence> DeathAnimation;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Hit Reaction")
+	TObjectPtr<UAnimSequence> DamageAnimation;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Hit Reaction", meta = (ClampMin = "0.05", Units = "s"))
+	float HitReactionDuration = 0.6f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Hit Reaction", meta = (ClampMin = "0.0", Units = "s"))
+	float HitReactionImmunity = 1.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Hit Reaction")
+	FName HitReactionSlot = NAME_None;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "AI|Death")
+	bool bIsDead = false;
+
 	// placeholder body until the enemy gets a real skeletal mesh
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Placeholder")
 	TObjectPtr<UStaticMeshComponent> PlaceholderBody;
@@ -60,5 +99,15 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "AI|Combat")
 	TArray<FEnemyAbility> Abilities;
 
+private:
+	friend class FEnemyHitReactionTest;
+	friend class FEnemyReactionAnimationTest;
+	friend class FEnemyAttackMovementTest;
+	void StopHitReactionAnimation();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimMontage> HitReactionMontage;
+	FTimerHandle HitReactionAnimationTimer;
+	double NextHitReactionAllowedTime = 0.0;
 
 };

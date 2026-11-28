@@ -6,6 +6,9 @@
 #include "ResourceComponent.h"
 #include "HealthComponent.generated.h"
 
+class AController;
+class UDamageType;
+
 /**
  * 
  */
@@ -13,5 +16,13 @@ UCLASS()
 class PROJECTEGYPT_API UHealthComponent : public UResourceComponent
 {
 	GENERATED_BODY()
-	
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+private:
+	UFUNCTION()
+	void HandleDamage(AActor* DamagedActor, float Damage, const UDamageType* DamageType,
+		AController* InstigatedBy, AActor* DamageCauser);
 };

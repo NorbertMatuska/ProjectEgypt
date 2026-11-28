@@ -18,6 +18,7 @@ UResourceComponent::UResourceComponent()
 void UResourceComponent::BeginPlay()
 {
 	Super::BeginPlay();
+	MaxResourceValue = FMath::IsFinite(MaxResourceValue) ? FMath::Max(0.f, MaxResourceValue) : 0.f;
 	ResourceValue = MaxResourceValue;
 
 	// ...
@@ -31,10 +32,14 @@ float UResourceComponent::GetMaxResourceValue() const {
 	return MaxResourceValue;
 }
 void UResourceComponent::UpdateResourceValue(float ResourceDelta) {
-	ResourceValue += ResourceDelta;
-	ResourceValue = FMath::Clamp(ResourceValue, 0.0f , MaxResourceValue);
+	if (!FMath::IsFinite(ResourceDelta))
+	{
+		return;
+	}
+	const float PreviousValue = ResourceValue;
+	ResourceValue = FMath::Clamp(ResourceValue + ResourceDelta, 0.f, MaxResourceValue);
 	OnResourceChanged.Broadcast(ResourceValue, MaxResourceValue);
-	if (ResourceValue == 0.0f) {
+	if (PreviousValue > 0.f && ResourceValue == 0.f) {
 		OnResourceDepleted.Broadcast();
 	}
 }
