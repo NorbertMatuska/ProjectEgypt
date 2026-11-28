@@ -6,6 +6,14 @@
 #include "UObject/ConstructorHelpers.h"
 #include "ProjectEgypt.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimSequence.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "HealthComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "SetCharacter.h"
+#include "Engine/World.h"
+#include "TimerManager.h"
 
 
 namespace
@@ -24,6 +32,7 @@ AEnemyCharacter::AEnemyCharacter()
 {
 	AIControllerClass = AEnemyAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
+	HealthComponent = CreateDefaultSubobject<UHealthComponent>(TEXT("HealthComponent"));
 
 	//every enemy has this tag inherently, so player camera view can lock onto them
 	Tags.AddUnique(FName(TEXT("LockOnTarget")));
@@ -51,21 +60,163 @@ AEnemyCharacter::AEnemyCharacter()
 	PlaceholderNose->SetRelativeScale3D(FVector(0.3f, 0.2f, 0.2f));
 }
 
+void AEnemyCharacter::BeginPlay()
+{
+	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	GetMesh()->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	HealthComponent->OnResourceDepleted.AddUniqueDynamic(this, &AEnemyCharacter::Die);
+	Super::BeginPlay();
+}
+
+float AEnemyCharacter::TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
+{
+	if (bIsDead || !CanBeDamaged() || !FMath::IsFinite(DamageAmount) || DamageAmount <= 0.f)
+	{
+		return 0.f;
+	}
+	const float HealthBeforeHit = HealthComponent->GetResourceValue();
+	const float AppliedDamage = Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
+	if (!bIsDead && HealthComponent->GetResourceValue() < HealthBeforeHit)
+	{
+		AEnemyAIController* AI = Cast<AEnemyAIController>(GetController());
+		AActor* Attacker = EventInstigator && EventInstigator->GetPawn() ? EventInstigator->GetPawn() : DamageCauser;
+		if (Attacker && !Cast<ASetCharacter>(Attacker) && Attacker->GetInstigator())
+		{
+			Attacker = Attacker->GetInstigator();
+		}
+		if (AI)
+		{
+			AI->NotifyDamagedBy(Attacker);
+		}
+		if (GetWorld()->GetTimeSeconds() >= NextHitReactionAllowedTime &&
+			(!AI || AI->TryStartHitReaction(HitReactionDuration)))
+		{
+			NextHitReactionAllowedTime = GetWorld()->GetTimeSeconds() + FMath::Max(0.05f, HitReactionDuration) +
+				FMath::Max(0.f, HitReactionImmunity);
+			OnHitReaction();
+		}
+	}
+	return AppliedDamage;
+}
+
+void AEnemyCharacter::Die()
+{
+	if (bIsDead)
+	{
+		return;
+	}
+	bIsDead = true;
+	GetWorldTimerManager().ClearTimer(HitReactionAnimationTimer);
+	HitReactionMontage = nullptr;
+	SetCanBeDamaged(false);
+	Tags.Remove(FName(TEXT("LockOnTarget")));
+	if (AEnemyAIController* AI = Cast<AEnemyAIController>(GetController()))
+	{
+		AI->StopForDeath();
+	}
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->DisableMovement();
+	SetActorEnableCollision(false);
+	if (UAnimInstance* Anim = GetMesh()->GetAnimInstance())
+	{
+		Anim->Montage_Stop(0.f);
+	}
+	if (DeathAnimation)
+	{
+		GetMesh()->PlayAnimation(DeathAnimation, false);
+	}
+	else
+	{
+		GetMesh()->bPauseAnims = true;
+	}
+}
+
 void AEnemyCharacter::OnAbilityStarted_Implementation(const FEnemyAbility& Ability)
 {
+	StopHitReactionAnimation();
 	UE_LOG(LogProjectEgyptAI, Log, TEXT("%s ability %s Started"), *GetName(), *Ability.AbilityName.ToString());
-	PlayAnimMontage(Ability.Montage, Ability.MontagePlayRate, NAME_None);
+	PlayAnimMontage(Ability.Montage, Ability.GetPlayRate(), NAME_None);
 }
 
 void AEnemyCharacter::OnAbilityHit_Implementation(const FEnemyAbility& Ability)
 {
-	UE_LOG(LogProjectEgyptAI, Log, TEXT("%s ability %s Hit"), *GetName(),  *Ability.AbilityName.ToString());
+	const AEnemyAIController* AI = Cast<AEnemyAIController>(GetController());
+	ASetCharacter* Target = AI ? Cast<ASetCharacter>(AI->GetTargetActor()) : nullptr;
+	if (bIsDead || !IsValid(Target) || Target->IsDead() || !Target->CanBeDamaged())
+	{
+		return;
+	}
+	const FVector ToTarget = Target->GetActorLocation() - GetActorLocation();
+	const float Distance = ToTarget.Size();
+	const float MinFacingDot = FMath::Cos(FMath::DegreesToRadians(FMath::Clamp(Ability.AttackHalfAngle, 0.f, 180.f)));
+	if (Distance < Ability.MinRange || Distance > Ability.MaxRange ||
+		(!ToTarget.IsNearlyZero() && FVector::DotProduct(GetActorForwardVector(), ToTarget.GetSafeNormal2D()) < MinFacingDot))
+	{
+		return;
+	}
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(EnemyMeleeObstruction), false, this);
+	Params.AddIgnoredActor(Target);
+	if (GetWorld()->LineTraceTestByChannel(GetActorLocation(), Target->GetActorLocation(), ECC_Visibility, Params))
+	{
+		return;
+	}
+	const FVector Direction = ToTarget.IsNearlyZero() ? GetActorForwardVector() : ToTarget.GetSafeNormal();
+	const FHitResult Hit(Target, Target->GetCapsuleComponent(), Target->GetActorLocation(), -Direction);
+	UGameplayStatics::ApplyPointDamage(Target, Ability.Damage, Direction, Hit, GetController(), this, nullptr);
 }
 
 void AEnemyCharacter::OnAbilityInterrupted_Implementation(const FEnemyAbility& Ability)
 {
 	UE_LOG(LogProjectEgyptAI, Log, TEXT("%s ability %s Interrupted"), *GetName(), *Ability.AbilityName.ToString());
 	StopAnimMontage(Ability.Montage);
+}
+
+void AEnemyCharacter::OnHitReaction_Implementation()
+{
+	UAnimInstance* Anim = GetMesh()->GetAnimInstance();
+	if (!Anim || !DamageAnimation)
+	{
+		return;
+	}
+	FName Slot = HitReactionSlot;
+	if (Slot.IsNone())
+	{
+		Slot = TEXT("DefaultSlot");
+		for (const FEnemyAbility& Ability : Abilities)
+		{
+			if (Ability.Montage && !Ability.Montage->SlotAnimTracks.IsEmpty())
+			{
+				Slot = Ability.Montage->SlotAnimTracks[0].SlotName;
+				break;
+			}
+		}
+	}
+	StopHitReactionAnimation();
+	HitReactionMontage = Anim->PlaySlotAnimationAsDynamicMontage(DamageAnimation, Slot, 0.04f, 0.08f, 1.f);
+	if (HitReactionMontage)
+	{
+		GetWorldTimerManager().SetTimer(HitReactionAnimationTimer, this,
+			&AEnemyCharacter::StopHitReactionAnimation, GetHitReactionDuration(), false);
+	}
+}
+
+void AEnemyCharacter::StopHitReactionAnimation()
+{
+	GetWorldTimerManager().ClearTimer(HitReactionAnimationTimer);
+	if (UAnimInstance* Anim = GetMesh()->GetAnimInstance(); Anim && HitReactionMontage)
+	{
+		Anim->Montage_Stop(0.08f, HitReactionMontage);
+	}
+	HitReactionMontage = nullptr;
+}
+
+void AEnemyCharacter::ReactToPerfectParry()
+{
+	if (!bIsDead)
+	{
+		NextHitReactionAllowedTime = GetWorld()->GetTimeSeconds() + GetHitReactionDuration() + FMath::Max(0.f, HitReactionImmunity);
+		OnHitReaction();
+	}
 }
 
 bool AEnemyCharacter::IsInParryWindow() const 
