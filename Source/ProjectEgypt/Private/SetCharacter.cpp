@@ -76,6 +76,14 @@ ASetCharacter::ASetCharacter()
 
 void ASetCharacter::BeginPlay()
 {
+	// let the character lead while the camera catches up
+	CameraBoom->bEnableCameraLag = true;
+	CameraBoom->CameraLagSpeed = FMath::Max(0.1f, CameraFollowSpeed);
+	CameraBoom->CameraLagMaxDistance = FMath::Max(1.f, CameraFollowMaxLagDistance);
+	CameraBoom->bUseCameraLagSubstepping = true;
+	CameraBoom->CameraLagMaxTimeStep = 1.f / 120.f;
+	// lock-on already smooths rotation, so avoid a second rotation delay
+	CameraBoom->bEnableCameraRotationLag = false;
 	HealthComponent->OnResourceDepleted.AddUniqueDynamic(this, &ASetCharacter::Die);
 	Super::BeginPlay();
 }
@@ -715,6 +723,8 @@ void ASetCharacter::ClearLockOn()
 	}
 
 	LockOnTarget.Reset();
+	CameraTrackedTarget.Reset();
+	LockOnCameraCatchUpBlend = 0.f;
 	bIsLockedOn = false;
 	LockOnCameraIdleTime = 0.f;
 	RefreshMovementFacing();
@@ -820,19 +830,53 @@ void ASetCharacter::UpdateLockOn(float DeltaTime)
 		return;
 	}
 
-	// wait for movement to settle before recentering
-	const bool bStationary = DesiredMovementDirection.IsNearlyZero() && GetVelocity().IsNearlyZero(5.f) &&
-		!bIsDodging && !bIsHitReacting && !bIsDead;
-	LockOnCameraIdleTime = bStationary ? LockOnCameraIdleTime + FMath::Max(0.f, DeltaTime) : 0.f;
-	const bool bRecenter = bStationary && LockOnCameraIdleTime >= FMath::Max(0.f, LockOnCameraRecenterDelay);
 	const FVector TargetPoint = GetLockOnTargetPoint(Target);
 	const float ShoulderShift = bLockOnCameraFramingActive ? CameraBoom->SocketOffset.Y - SocketOffsetBeforeLockOn.Y : 0.f;
 	const FVector ArmOrigin = CameraBoom->GetComponentLocation() + CameraBoom->TargetOffset;
-	const FVector FullArmOffset = FVector(-CameraBoom->TargetArmLength, 0.f, 0.f) + CameraBoom->SocketOffset;
-	// account for the shoulder shift when a wall shortens the boom
-	const float ArmFraction = FMath::Clamp(FVector::Dist(ArmOrigin, FollowCamera->GetComponentLocation()) /
-		FMath::Max(1.f, FullArmOffset.Size()), 0.f, 1.f);
+	// measure the actual sweep so camera lag is not mistaken for a wall
+	const float ArmFraction = CameraBoom->IsCollisionFixApplied() ? FMath::Clamp(
+		FVector::Dist(ArmOrigin, FollowCamera->GetComponentLocation()) /
+		FMath::Max(1.f, FVector::Dist(ArmOrigin, CameraBoom->GetUnfixedCameraPosition())), 0.f, 1.f) : 1.f;
 	const FVector CameraLocation = FollowCamera->GetComponentLocation() - FollowCamera->GetRightVector() * ShoulderShift * ArmFraction;
+	const float SafeDeltaTime = FMath::Max(0.f, DeltaTime);
+	float TargetAngularSpeed = 0.f;
+	const FVector CameraToTarget = TargetPoint - CameraLocation;
+	const FVector CameraToPreviousTarget = PreviousCameraTargetPoint - CameraLocation;
+	if (CameraTrackedTarget.Get() == Target)
+	{
+		if (SafeDeltaTime > UE_KINDA_SMALL_NUMBER && CameraToTarget.SizeSquared2D() > 1.f && CameraToPreviousTarget.SizeSquared2D() > 1.f)
+		{
+			TargetAngularSpeed = FMath::Clamp(FMath::FindDeltaAngleDegrees(CameraToPreviousTarget.Rotation().Yaw,
+				CameraToTarget.Rotation().Yaw) / SafeDeltaTime, -720.f, 720.f);
+		}
+	}
+	else
+	{
+		CameraTrackedTarget = Target;
+		LockOnCameraCatchUpBlend = 0.f;
+	}
+	PreviousCameraTargetPoint = TargetPoint;
+
+	// catch an escaping target without speeding up every small movement
+	const float TargetViewAngle = FMath::FindDeltaAngleDegrees(FollowCamera->GetComponentRotation().Yaw, CameraToTarget.Rotation().Yaw);
+	const float PredictedAngle = TargetViewAngle + TargetAngularSpeed * FMath::Clamp(LockOnCameraCatchUpPredictionTime, 0.f, 0.5f);
+	const float HalfFOV = FMath::Clamp(FollowCamera->FieldOfView * 0.5f, 1.f, 89.f);
+	const float StartFraction = FMath::Clamp(LockOnCameraCatchUpStartFraction, 0.f, 0.99f);
+	const float FullFraction = FMath::Clamp(LockOnCameraCatchUpFullFraction, StartFraction + 0.01f, 1.f);
+	const float FramePressure = FMath::Max(FMath::Abs(TargetViewAngle), FMath::Abs(PredictedAngle)) / HalfFOV;
+	const float CatchUpAmount = FMath::Clamp((FramePressure - StartFraction) / (FullFraction - StartFraction), 0.f, 1.f);
+	const bool bTargetMovingAcrossView = FMath::Abs(TargetAngularSpeed) > 5.f;
+	const float CatchUpGoal = bTargetMovingAcrossView || LockOnCameraCatchUpBlend > 0.01f ?
+		CatchUpAmount * CatchUpAmount * (3.f - 2.f * CatchUpAmount) : 0.f;
+	const float CatchUpEaseSpeed = CatchUpGoal > LockOnCameraCatchUpBlend ? 8.f : 3.f;
+	LockOnCameraCatchUpBlend = FMath::Lerp(LockOnCameraCatchUpBlend, CatchUpGoal,
+		1.f - FMath::Exp(-CatchUpEaseSpeed * SafeDeltaTime));
+
+	// wait for both sides to settle before recentering
+	const bool bStationary = DesiredMovementDirection.IsNearlyZero() && GetVelocity().IsNearlyZero(5.f) &&
+		!bIsDodging && !bIsHitReacting && !bIsDead && !bTargetMovingAcrossView && LockOnCameraCatchUpBlend < 0.05f;
+	LockOnCameraIdleTime = bStationary ? LockOnCameraIdleTime + SafeDeltaTime : 0.f;
+	const bool bRecenter = bStationary && LockOnCameraIdleTime >= FMath::Max(0.f, LockOnCameraRecenterDelay);
 	const FVector ToTarget = TargetPoint - GetActorLocation();
 	if (!bIsDodging && ToTarget.SizeSquared2D() > UE_KINDA_SMALL_NUMBER)
 	{
@@ -841,7 +885,15 @@ void ASetCharacter::UpdateLockOn(float DeltaTime)
 	}
 
 	FRotator DesiredView = Controller->GetControlRotation();
-	DesiredView.Pitch = FMath::Clamp(LockOnCameraPitch, -45.f, 20.f);
+	// ease into a small upward tilt as the fight gets closer
+	const float CloseDistance = FMath::Max(0.f, LockOnCameraTiltCloseDistance);
+	const float TiltRange = FMath::Max(1.f, LockOnCameraTiltStartDistance - CloseDistance);
+	const float Proximity = FMath::Clamp(1.f - (ToTarget.Size2D() - CloseDistance) / TiltRange, 0.f, 1.f);
+	const float TiltBlend = Proximity * Proximity * (3.f - 2.f * Proximity);
+	const float TargetPitch = FMath::Clamp(FMath::Lerp(LockOnCameraPitch, LockOnCloseCameraPitch, TiltBlend), -45.f, 20.f);
+	const float PitchAlpha = 1.f - FMath::Exp(-FMath::Max(0.1f, LockOnCameraPitchInterpSpeed) * FMath::Max(0.f, DeltaTime));
+	DesiredView.Pitch = Controller->GetControlRotation().Pitch + FMath::FindDeltaAngleDegrees(
+		Controller->GetControlRotation().Pitch, TargetPitch) * PitchAlpha;
 	const FVector CombatFocus = (GetActorLocation() + CameraBoom->TargetOffset + TargetPoint) * 0.5;
 	const FVector CameraToFocus = CombatFocus - CameraLocation;
 	if (bRecenter)
@@ -853,8 +905,18 @@ void ASetCharacter::UpdateLockOn(float DeltaTime)
 		DesiredView.Yaw = CameraToFocus.Rotation().Yaw;
 	}
 	DesiredView.Roll = 0.f;
-	Controller->SetControlRotation(FMath::RInterpTo(Controller->GetControlRotation(), DesiredView,
-		DeltaTime, bRecenter ? LockOnCameraRecenterSpeed : LockOnCameraInterpSpeed));
+	const float TrackingSpeed = FMath::Lerp(LockOnCameraInterpSpeed,
+		FMath::Max(LockOnCameraInterpSpeed, LockOnCameraCatchUpInterpSpeed), LockOnCameraCatchUpBlend);
+	const float YawSpeed = bRecenter ? LockOnCameraRecenterSpeed : TrackingSpeed;
+	const float YawAlpha = 1.f - FMath::Exp(-FMath::Max(0.1f, YawSpeed) * FMath::Max(0.f, DeltaTime));
+	float YawStep = FMath::FindDeltaAngleDegrees(Controller->GetControlRotation().Yaw, DesiredView.Yaw) * YawAlpha;
+	if (LockOnCameraCatchUpBlend > 0.01f)
+	{
+		const float MaxYawStep = FMath::Max(1.f, LockOnCameraCatchUpMaxYawSpeed) * SafeDeltaTime;
+		YawStep = FMath::Clamp(YawStep, -MaxYawStep, MaxYawStep);
+	}
+	DesiredView.Yaw = Controller->GetControlRotation().Yaw + YawStep;
+	Controller->SetControlRotation(DesiredView);
 
 	if (bDrawLockOnMarker)
 	{

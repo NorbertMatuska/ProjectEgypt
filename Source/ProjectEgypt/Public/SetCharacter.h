@@ -56,6 +56,12 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
 	TObjectPtr<UCameraComponent> FollowCamera;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Camera", meta = (ClampMin = "0.1"))
+	float CameraFollowSpeed = 7.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Camera", meta = (ClampMin = "1.0", Units = "cm"))
+	float CameraFollowMaxLagDistance = 90.f;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat")
 	TObjectPtr<UStaticMeshComponent> Staff;
 
@@ -143,11 +149,38 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On", meta = (ClampMin = "0.1"))
 	float LockOnCameraInterpSpeed = 8.f;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "0.1"))
+	float LockOnCameraCatchUpInterpSpeed = 18.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float LockOnCameraCatchUpStartFraction = 0.4f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float LockOnCameraCatchUpFullFraction = 0.8f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "0.0", ClampMax = "0.5", Units = "s"))
+	float LockOnCameraCatchUpPredictionTime = 0.18f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "1.0", Units = "deg/s"))
+	float LockOnCameraCatchUpMaxYawSpeed = 180.f;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (Units = "cm"))
 	float LockOnShoulderOffset = 60.f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "-45.0", ClampMax = "20.0", Units = "deg"))
 	float LockOnCameraPitch = -12.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "-45.0", ClampMax = "20.0", Units = "deg"))
+	float LockOnCloseCameraPitch = -5.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "0.0", Units = "cm"))
+	float LockOnCameraTiltStartDistance = 320.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "0.0", Units = "cm"))
+	float LockOnCameraTiltCloseDistance = 100.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "0.1"))
+	float LockOnCameraPitchInterpSpeed = 3.5f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "0.0", Units = "s"))
 	float LockOnCameraRecenterDelay = 1.f;
@@ -195,6 +228,7 @@ private:
 	friend class FStaffParryTest;
 	friend class FPlayerHitReactionTest;
 	friend class FLockOnCameraTest;
+	friend class FLockOnCatchUpTest;
 	friend class FLockOnMovementTest;
 	void StartHitReaction();
 	void EndHitReaction();
@@ -249,4 +283,7 @@ private:
 	FVector SocketOffsetBeforeLockOn = FVector::ZeroVector;
 	float CameraRelativeStrafeInput = 0.f;
 	float LockOnCameraIdleTime = 0.f;
+	TWeakObjectPtr<AActor> CameraTrackedTarget;
+	FVector PreviousCameraTargetPoint = FVector::ZeroVector;
+	float LockOnCameraCatchUpBlend = 0.f;
 };

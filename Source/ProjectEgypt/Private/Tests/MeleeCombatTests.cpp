@@ -560,18 +560,27 @@ bool FLockOnCameraTest::RunTest(const FString& Parameters)
 	Player->bDrawLockOnMarker = false;
 	TestEqual(TEXT("Enemy bodies do not collapse the camera boom"), Target->GetCapsuleComponent()->GetCollisionResponseToChannel(ECC_Camera), ECR_Ignore);
 	Player->FollowCamera->SetWorldLocation(FVector(-400.f, 0.f, 200.f));
-	Player->UpdateLockOn(1.f);
+	Player->UpdateLockOn(3.f);
 	TestTrue(TEXT("Lock-on uses its default camera pitch after looking up"), FMath::IsNearlyZero(
-		FMath::FindDeltaAngleDegrees(Player->LockOnCameraPitch, Controller->GetControlRotation().Pitch)));
+		FMath::FindDeltaAngleDegrees(Player->LockOnCameraPitch, Controller->GetControlRotation().Pitch), 0.01f));
 	Controller->SetControlRotation(FRotator(-40.f, 0.f, 0.f));
-	Player->UpdateLockOn(1.f);
+	Player->UpdateLockOn(3.f);
 	TestTrue(TEXT("Lock-on uses the same default pitch after looking down"), FMath::IsNearlyZero(
-		FMath::FindDeltaAngleDegrees(Player->LockOnCameraPitch, Controller->GetControlRotation().Pitch)));
+		FMath::FindDeltaAngleDegrees(Player->LockOnCameraPitch, Controller->GetControlRotation().Pitch), 0.01f));
 	Target->SetActorLocation(FVector(50.f, 50.f, 500.f));
 	Player->UpdateLockOn(0.1f);
-	TestTrue(TEXT("Closing distance and changing target height do not tilt the camera"), FMath::IsNearlyZero(
-		FMath::FindDeltaAngleDegrees(Player->LockOnCameraPitch, Controller->GetControlRotation().Pitch)));
+	const float FirstClosePitch = FRotator::NormalizeAxis(Controller->GetControlRotation().Pitch);
+	TestTrue(TEXT("Closing distance gently tilts up without snapping"), FirstClosePitch > Player->LockOnCameraPitch &&
+		FirstClosePitch < Player->LockOnCloseCameraPitch);
 	TestTrue(TEXT("Lock-on still pans horizontally toward the target"), Controller->GetControlRotation().Yaw > 1.f);
+	Player->UpdateLockOn(3.f);
+	TestTrue(TEXT("Close range settles at a bounded upward tilt despite target height"), FMath::IsNearlyZero(
+		FMath::FindDeltaAngleDegrees(Player->LockOnCloseCameraPitch, Controller->GetControlRotation().Pitch), 0.01f));
+	Target->SetActorLocation(FVector(400.f, 0.f, 100.f));
+	Player->UpdateLockOn(0.1f);
+	const float RetreatPitch = FRotator::NormalizeAxis(Controller->GetControlRotation().Pitch);
+	TestTrue(TEXT("Retreating eases back toward the normal tilt"), RetreatPitch > Player->LockOnCameraPitch &&
+		RetreatPitch < Player->LockOnCloseCameraPitch);
 	Player->LockOnCameraIdleTime = 0.f;
 	Controller->SetControlRotation(FRotator(Player->LockOnCameraPitch, 0.f, 0.f));
 	Player->SetActorLocation(FVector(0.f, 10.f, 100.f));
@@ -619,11 +628,18 @@ bool FLockOnCameraTest::RunTest(const FString& Parameters)
 	Player->UpdateLockOn(0.1f);
 	TestTrue(TEXT("The shoulder offset does not cause close-range camera orbiting"), FMath::Abs(
 		FRotator::NormalizeAxis(Controller->GetControlRotation().Yaw)) < 1.f);
-	const FVector ArmOrigin = Player->CameraBoom->GetComponentLocation() + Player->CameraBoom->TargetOffset;
-	Player->FollowCamera->SetWorldLocation(ArmOrigin + FVector(-40.f, Player->CameraBoom->SocketOffset.Y * 0.1f, 0.f));
+	Player->SetActorRotation(FRotator::ZeroRotator);
+	Player->FollowCamera->SetRelativeLocation(FVector::ZeroVector);
+	Player->FollowCamera->SetRelativeRotation(FRotator::ZeroRotator);
+	Controller->SetControlRotation(FRotator(Player->LockOnCameraPitch, 0.f, 0.f));
+	AActor* CameraWall = TestWorld.AddWall(FVector(-55.f, 0.f, 100.f), FVector(5.f, 200.f, 200.f));
+	Cast<UBoxComponent>(CameraWall->GetRootComponent())->SetCollisionResponseToChannel(ECC_Camera, ECR_Block);
+	Player->CameraBoom->TickComponent(0.1f, LEVELTICK_All, nullptr);
+	TestTrue(TEXT("The camera sweep detects a real wall behind the player"), Player->CameraBoom->IsCollisionFixApplied());
 	Player->UpdateLockOn(0.1f);
 	TestTrue(TEXT("A wall-retracted camera does not overcorrect the shoulder offset"), FMath::Abs(
 		FRotator::NormalizeAxis(Controller->GetControlRotation().Yaw)) < 1.f);
+	CameraWall->Destroy();
 	Player->StopMoving();
 	Player->UpdateLockOnCameraFraming(1.f);
 	Player->SetActorRotation(FRotator::ZeroRotator);
@@ -632,13 +648,15 @@ bool FLockOnCameraTest::RunTest(const FString& Parameters)
 	Player->FollowCamera->SetWorldLocation(FVector(0.f, -400.f, 200.f));
 	Controller->SetControlRotation(FRotator(Player->LockOnCameraPitch, 90.f, 0.f));
 	Player->LockOnCameraIdleTime = 0.f;
+	Player->CameraTrackedTarget.Reset();
+	Player->LockOnCameraCatchUpBlend = 0.f;
 	Player->UpdateLockOn(0.9f);
 	const float ErrorBeforeRecenter = FMath::Abs(FMath::FindDeltaAngleDegrees(Player->GetActorRotation().Yaw, Controller->GetControlRotation().Yaw));
 	TestTrue(TEXT("Idle camera does not force a behind-player view before the delay"), ErrorBeforeRecenter > 20.f);
 	Player->UpdateLockOn(0.11f);
 	const float ErrorDuringRecenter = FMath::Abs(FMath::FindDeltaAngleDegrees(Player->GetActorRotation().Yaw, Controller->GetControlRotation().Yaw));
 	TestTrue(TEXT("After one idle second the camera smoothly returns behind the player"), ErrorDuringRecenter < ErrorBeforeRecenter && ErrorDuringRecenter > 0.1f);
-	Player->UpdateLockOn(1.f);
+	Player->UpdateLockOn(3.f);
 	TestTrue(TEXT("The idle camera settles behind the player"), FMath::Abs(FMath::FindDeltaAngleDegrees(
 		Player->GetActorRotation().Yaw, Controller->GetControlRotation().Yaw)) < 0.1f);
 	Player->Move(FInputActionValue(FVector2D(1.f, 0.f)));
@@ -651,6 +669,126 @@ bool FLockOnCameraTest::RunTest(const FString& Parameters)
 	Player->UpdateLockOnCameraFraming(1.f);
 	TestTrue(TEXT("Unlocking restores the authored camera offset"), Player->CameraBoom->SocketOffset.Equals(OriginalSocketOffset, 0.001f));
 	TestFalse(TEXT("Unlocking returns to the free camera"), Player->bIsLockedOn);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLockOnCatchUpTest, "ProjectEgypt.Combat.LockOnCatchUp",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FLockOnCatchUpTest::RunTest(const FString& Parameters)
+{
+	const auto RunTracking = [this](bool bAdaptive)
+	{
+		FMeleeTestWorld TestWorld;
+		ASetCharacter* Player = TestWorld.World->SpawnActor<ASetCharacter>(FVector(0.f, 0.f, 100.f), FRotator::ZeroRotator, TestWorld.Spawn);
+		AEnemyCharacter* Target = TestWorld.World->SpawnActor<AEnemyCharacter>(FVector(400.f, 0.f, 100.f), FRotator::ZeroRotator, TestWorld.Spawn);
+		AAIController* Controller = TestWorld.World->SpawnActor<AAIController>();
+		Controller->Possess(Player);
+		Controller->bSetControlRotationFromPawnOrientation = false;
+		Controller->SetControlRotation(FRotator(Player->LockOnCameraPitch, 0.f, 0.f));
+		Player->bIsLockedOn = true;
+		Player->LockOnTarget = Target;
+		Player->bDrawLockOnMarker = false;
+		Player->CameraBoom->bDoCollisionTest = false;
+		if (!bAdaptive)
+		{
+			Player->LockOnCameraCatchUpInterpSpeed = Player->LockOnCameraInterpSpeed;
+		}
+		for (int32 Frame = 0; Frame < 120; ++Frame)
+		{
+			Player->CameraBoom->TickComponent(1.f / 60.f, LEVELTICK_All, nullptr);
+		}
+		Player->UpdateLockOn(1.f / 60.f);
+		for (int32 Frame = 1; Frame <= 30; ++Frame)
+		{
+			Target->SetActorLocation(FVector(400.f, 2.f * Frame, 100.f));
+			Player->CameraBoom->TickComponent(1.f / 60.f, LEVELTICK_All, nullptr);
+			Player->UpdateLockOn(1.f / 60.f);
+		}
+		TestTrue(TEXT("Small target movements keep gentle tracking"), Player->LockOnCameraCatchUpBlend < 0.01f);
+		float PeakBoost = 0.f;
+		for (int32 Frame = 1; Frame <= 36; ++Frame)
+		{
+			Target->SetActorLocation(FVector(400.f, 60.f + 40.f * Frame, 100.f));
+			Player->CameraBoom->TickComponent(1.f / 60.f, LEVELTICK_All, nullptr);
+			const float PreviousYaw = Controller->GetControlRotation().Yaw;
+			Player->UpdateLockOn(1.f / 60.f);
+			PeakBoost = FMath::Max(PeakBoost, Player->LockOnCameraCatchUpBlend);
+			TestTrue(TEXT("Catch-up respects its turn-rate limit"), FMath::Abs(FMath::FindDeltaAngleDegrees(
+				PreviousYaw, Controller->GetControlRotation().Yaw)) <= Player->LockOnCameraCatchUpMaxYawSpeed / 60.f + 0.01f);
+		}
+		TestTrue(TEXT("A fast target approaching the frame edge activates catch-up"), PeakBoost > 0.1f);
+		TestEqual(TEXT("Target movement delays idle recentering even when the player stands still"), Player->LockOnCameraIdleTime, 0.f);
+		const FVector Focus = (Player->GetActorLocation() + Player->CameraBoom->TargetOffset + Player->GetLockOnTargetPoint(Target)) * 0.5;
+		const float ErrorAfterDash = FMath::Abs(FMath::FindDeltaAngleDegrees(Controller->GetControlRotation().Yaw,
+			(Focus - Player->FollowCamera->GetComponentLocation()).Rotation().Yaw));
+		const float BoostAfterDash = Player->LockOnCameraCatchUpBlend;
+		Player->CameraBoom->TickComponent(1.f / 60.f, LEVELTICK_All, nullptr);
+		Player->UpdateLockOn(1.f / 60.f);
+		TestTrue(TEXT("Stopping does not drop the catch-up response in one frame"), Player->LockOnCameraCatchUpBlend >= BoostAfterDash * 0.9f);
+		for (int32 Frame = 0; Frame < 300; ++Frame)
+		{
+			Player->CameraBoom->TickComponent(1.f / 60.f, LEVELTICK_All, nullptr);
+			Player->UpdateLockOn(1.f / 60.f);
+		}
+		TestTrue(TEXT("Tracking settles back to its normal response"), Player->LockOnCameraCatchUpBlend < 0.01f);
+		TestTrue(TEXT("Idle recentering resumes after the target settles"), Player->LockOnCameraIdleTime > 1.f);
+		AEnemyCharacter* NextTarget = TestWorld.World->SpawnActor<AEnemyCharacter>(FVector(600.f, -200.f, 100.f), FRotator::ZeroRotator, TestWorld.Spawn);
+		Player->LockOnTarget = NextTarget;
+		Player->UpdateLockOn(1.f / 60.f);
+		TestEqual(TEXT("Switching targets does not interpret the new position as a dash"), Player->LockOnCameraCatchUpBlend, 0.f);
+		Player->LockOnCameraCatchUpBlend = 0.5f;
+		Player->ClearLockOn();
+		TestEqual(TEXT("Unlocking clears the catch-up response"), Player->LockOnCameraCatchUpBlend, 0.f);
+		TestFalse(TEXT("Unlocking clears target motion history"), Player->CameraTrackedTarget.IsValid());
+		return ErrorAfterDash;
+	};
+	const float NormalError = RunTracking(false);
+	const float AdaptiveError = RunTracking(true);
+	TestTrue(TEXT("Adaptive tracking closes the gap faster than normal smoothing during a dash"), AdaptiveError < NormalError * 0.85f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCameraFollowTest, "ProjectEgypt.Combat.CameraFollow",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FCameraFollowTest::RunTest(const FString& Parameters)
+{
+	FMeleeTestWorld TestWorld;
+	ASetCharacter* Player = TestWorld.World->SpawnActor<ASetCharacter>(FVector(0.f, 0.f, 100.f), FRotator::ZeroRotator, TestWorld.Spawn);
+	USpringArmComponent* Boom = Player->FindComponentByClass<USpringArmComponent>();
+	UCameraComponent* Camera = Player->FindComponentByClass<UCameraComponent>();
+	TestTrue(TEXT("The camera follows position with substepped lag"), Boom->bEnableCameraLag && Boom->bUseCameraLagSubstepping);
+	TestFalse(TEXT("Camera rotation does not receive a second layer of lag"), Boom->bEnableCameraRotationLag);
+	Boom->bDoCollisionTest = false;
+	for (int32 Frame = 0; Frame < 120; ++Frame)
+	{
+		Boom->TickComponent(1.f / 60.f, LEVELTICK_All, nullptr);
+	}
+	const FVector StartCamera = Camera->GetComponentLocation();
+	const FVector StartPlayer = Player->GetActorLocation();
+	const FVector ArmOffset = StartCamera - StartPlayer;
+	float PeakLag = 0.f;
+	for (int32 Frame = 1; Frame <= 12; ++Frame)
+	{
+		Player->SetActorLocation(StartPlayer - FVector(200.f * Frame / 12.f, 0.f, 0.f));
+		Boom->TickComponent(1.f / 60.f, LEVELTICK_All, nullptr);
+		const float Lag = FVector::Dist(Camera->GetComponentLocation(), Player->GetActorLocation() + ArmOffset);
+		PeakLag = FMath::Max(PeakLag, Lag);
+		TestTrue(TEXT("Dodge follow lag stays within its distance limit"), Lag <= Boom->CameraLagMaxDistance + 0.1f);
+		if (Frame == 1)
+		{
+			TestTrue(TEXT("The player moves first and the camera follows afterward"),
+				FVector::Dist(StartCamera, Camera->GetComponentLocation()) < FVector::Dist(StartPlayer, Player->GetActorLocation()) * 0.5f);
+		}
+	}
+	TestTrue(TEXT("A backward dodge leaves visible breathing room for the follow camera"), PeakLag > 30.f);
+	for (int32 Frame = 0; Frame < 90; ++Frame)
+	{
+		Boom->TickComponent(1.f / 60.f, LEVELTICK_All, nullptr);
+	}
+	TestTrue(TEXT("The camera catches up after the dodge instead of keeping a permanent offset"),
+		Camera->GetComponentLocation().Equals(Player->GetActorLocation() + ArmOffset, 0.1f));
 	return true;
 }
 
