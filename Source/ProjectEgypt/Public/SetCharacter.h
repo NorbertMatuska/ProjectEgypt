@@ -226,6 +226,7 @@ protected:
 	
 private:
 	friend class FStaffParryTest;
+	friend class FGuardInputTest;
 	friend class FPlayerHitReactionTest;
 	friend class FLockOnCameraTest;
 	friend class FLockOnCatchUpTest;

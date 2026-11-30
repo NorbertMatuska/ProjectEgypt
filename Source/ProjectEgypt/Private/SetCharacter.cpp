@@ -138,9 +138,22 @@ float ASetCharacter::TakeDamage(float DamageAmount, const FDamageEvent& DamageEv
 	}
 	const float HealthBeforeHit = HealthComponent->GetResourceValue();
 	const float AppliedDamage = Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
-	if (!bIsDead && HealthComponent->GetResourceValue() < HealthBeforeHit)
+	if (HealthComponent->GetResourceValue() < HealthBeforeHit)
 	{
-		StartHitReaction();
+		FVector AttackDirection = -GetActorForwardVector();
+		if (DamageEvent.IsOfType(FPointDamageEvent::ClassID))
+		{
+			AttackDirection = static_cast<const FPointDamageEvent&>(DamageEvent).ShotDirection;
+		}
+		else if (IsValid(DamageCauser))
+		{
+			AttackDirection = GetActorLocation() - DamageCauser->GetActorLocation();
+		}
+		StaffCombat->PlayIncomingHitSparks(AttackDirection);
+		if (!bIsDead)
+		{
+			StartHitReaction();
+		}
 	}
 	return AppliedDamage;
 }

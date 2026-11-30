@@ -22,6 +22,10 @@
 #include "GameFramework/WorldSettings.h"
 #include "HealthComponent.h"
 #include "InputActionValue.h"
+#include "InputAction.h"
+#include "InputCoreTypes.h"
+#include "InputMappingContext.h"
+#include "EnhancedInputComponent.h"
 #include "Navigation/PathFollowingComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "SetCharacter.h"
@@ -394,6 +398,80 @@ bool FEnemyReactionAnimationTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGuardInputTest, "ProjectEgypt.Combat.GuardInput",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FGuardInputTest::RunTest(const FString& Parameters)
+{
+	UClass* PlayerClass = LoadClass<ASetCharacter>(nullptr, TEXT("/Game/Player/BP_SetCharacter.BP_SetCharacter_C"));
+	if (!TestNotNull(TEXT("Player Blueprint"), PlayerClass))
+	{
+		return false;
+	}
+	const ASetCharacter* Defaults = PlayerClass->GetDefaultObject<ASetCharacter>();
+	const UStaffCombatComponent* DefaultCombat = Defaults->FindComponentByClass<UStaffCombatComponent>();
+	if (!TestNotNull(TEXT("The player has a parry input action"), DefaultCombat->ParryAction.Get()) ||
+		!TestNotNull(TEXT("The player has a mapping context"), Defaults->DefaultMappingContext.Get()))
+	{
+		return false;
+	}
+	bool bRightMouseMapped = false;
+	for (const FEnhancedActionKeyMapping& Mapping : Defaults->DefaultMappingContext->GetMappings())
+	{
+		bRightMouseMapped |= Mapping.Action == DefaultCombat->ParryAction && Mapping.Key == EKeys::RightMouseButton;
+	}
+	TestTrue(TEXT("RMB maps to the same parry action that combat binds"), bRightMouseMapped);
+	FMeleeTestWorld TestWorld;
+	ASetCharacter* Player = TestWorld.World->SpawnActor<ASetCharacter>(FVector(0.f, 0.f, 100.f), FRotator::ZeroRotator, TestWorld.Spawn);
+	Player->DefaultMappingContext = Defaults->DefaultMappingContext;
+	Player->MoveAction = Defaults->MoveAction;
+	Player->LookAction = Defaults->LookAction;
+	Player->JumpAction = Defaults->JumpAction;
+	Player->SprintAction = Defaults->SprintAction;
+	Player->LockOnAction = Defaults->LockOnAction;
+	Player->GetMesh()->SetSkeletalMeshAsset(Defaults->GetMesh()->GetSkeletalMeshAsset());
+	Player->GetMesh()->SetAnimInstanceClass(Defaults->GetMesh()->GetAnimClass());
+	AAIController* Controller = TestWorld.World->SpawnActor<AAIController>();
+	Controller->Possess(Player);
+	Player->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+	UStaffCombatComponent* Combat = Player->FindComponentByClass<UStaffCombatComponent>();
+	Combat->ParryAction = DefaultCombat->ParryAction;
+	Combat->ParryAnimation = DefaultCombat->ParryAnimation;
+	Combat->bShowCombatDebug = false;
+	UEnhancedInputComponent* Input = NewObject<UEnhancedInputComponent>(Player);
+	Player->SetupPlayerInputComponent(Input);
+	const auto ExecuteParryEvent = [&](ETriggerEvent Event)
+	{
+		for (const TUniquePtr<FEnhancedInputActionEventBinding>& Binding : Input->GetActionEventBindings())
+		{
+			if (Binding->GetAction() == Combat->ParryAction && Binding->GetTriggerEvent() == Event)
+			{
+				Binding->Execute(FInputActionInstance(Combat->ParryAction));
+				return true;
+			}
+		}
+		return false;
+	};
+	TestTrue(TEXT("Pressing the configured parry action executes its binding"), ExecuteParryEvent(ETriggerEvent::Started));
+	TestTrue(TEXT("The input binding raises guard"), Combat->IsGuarding());
+	UAnimInstance* Anim = Player->GetMesh()->GetAnimInstance();
+	TestTrue(TEXT("The input binding starts the guard animation"), Anim && Anim->GetCurrentActiveMontage());
+	const FVector Incoming = -Player->GetActorForwardVector();
+	const auto HitPlayer = [&]()
+	{
+		return UGameplayStatics::ApplyPointDamage(Player, 10.f, Incoming, FHitResult(), nullptr, nullptr, nullptr);
+	};
+	TestEqual(TEXT("A timely input parries the incoming hit"), HitPlayer(), 0.f);
+	TestEqual(TEXT("Holding the input blocks the next hit"), HitPlayer(), 0.f);
+	TestEqual(TEXT("Parrying and blocking preserve player health"), Player->FindComponentByClass<UHealthComponent>()->GetResourceValue(), 100.f);
+	TestTrue(TEXT("Releasing the configured action executes its binding"), ExecuteParryEvent(ETriggerEvent::Completed));
+	TestFalse(TEXT("Releasing RMB lowers guard"), Combat->IsGuarding());
+	ExecuteParryEvent(ETriggerEvent::Started);
+	TestTrue(TEXT("Canceling the configured action executes its binding"), ExecuteParryEvent(ETriggerEvent::Canceled));
+	TestFalse(TEXT("Canceled input cannot leave guard stuck on"), Combat->IsGuarding());
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPlayerHitReactionTest, "ProjectEgypt.Combat.PlayerHitReaction",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -428,6 +506,8 @@ bool FPlayerHitReactionTest::RunTest(const FString& Parameters)
 	Combat->bShowCombatDebug = false;
 	UAnimInstance* Anim = Mesh->GetAnimInstance();
 	if (!TestNotNull(TEXT("Player damage clip is assigned"), Player->DamageAnimation.Get()) ||
+		!TestNotNull(TEXT("Player death clip is assigned"), Player->DeathAnimation.Get()) ||
+		!TestNotNull(TEXT("Player guard clip is assigned"), Combat->ParryAnimation.Get()) ||
 		!TestNotNull(TEXT("Player animation instance"), Anim))
 	{
 		return false;

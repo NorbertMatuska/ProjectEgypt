@@ -6,6 +6,7 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequenceBase.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/Engine.h"
@@ -13,9 +14,14 @@
 #include "Engine/World.h"
 #include "Engine/OverlapResult.h"
 #include "EnhancedInputComponent.h"
+#include "InputAction.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/DamageType.h"
 #include "Kismet/GameplayStatics.h"
+#include "NiagaraComponent.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
+#include "UObject/ConstructorHelpers.h"
 
 UStaffCombatComponent::UStaffCombatComponent()
 {
@@ -24,6 +30,17 @@ UStaffCombatComponent::UStaffCombatComponent()
 	PrimaryComponentTick.TickGroup = TG_PostPhysics;
 	Combo.SetNum(3);
 	Combo[2].Damage = 30.f;
+	// keep the guard binding available when a blueprint has no override
+	static ConstructorHelpers::FObjectFinder<UInputAction> GuardInput(TEXT("/Game/Player/Combat/IA_Parry.IA_Parry"));
+	if (GuardInput.Succeeded())
+	{
+		ParryAction = GuardInput.Object;
+	}
+	static ConstructorHelpers::FObjectFinder<UNiagaraSystem> Sparks(TEXT("/Game/efekty/NS_sparks/NS_sparks.NS_sparks"));
+	if (Sparks.Succeeded())
+	{
+		ImpactSparks = Sparks.Object;
+	}
 }
 
 void UStaffCombatComponent::BeginPlay()
@@ -145,8 +162,39 @@ EStaffDefenseResult UStaffCombatComponent::ResolveIncomingAttack(const FVector& 
 			Enemy->NotifyParried();
 		}
 	}
+	if (Result != EStaffDefenseResult::Unblocked)
+	{
+		SpawnImpactSparks(GetIncomingImpactLocation(AttackDirection));
+	}
 	OnDefenseResolved.Broadcast(Result, Attacker);
 	return Result;
+}
+
+FVector UStaffCombatComponent::GetIncomingImpactLocation(const FVector& AttackDirection) const
+{
+	const UCapsuleComponent* Capsule = Character->GetCapsuleComponent();
+	const FVector ToAttacker = -AttackDirection.GetSafeNormal2D();
+	const FVector Facing = ToAttacker.IsNearlyZero() ? Character->GetActorForwardVector() : ToAttacker;
+	return Character->GetActorLocation() + Facing * (Capsule->GetScaledCapsuleRadius() + 8.f) +
+		FVector(0.f, 0.f, Capsule->GetScaledCapsuleHalfHeight() * 0.2f);
+}
+
+void UStaffCombatComponent::PlayIncomingHitSparks(const FVector& AttackDirection)
+{
+	if (IsValid(Character))
+	{
+		SpawnImpactSparks(GetIncomingImpactLocation(AttackDirection));
+	}
+}
+
+UNiagaraComponent* UStaffCombatComponent::SpawnImpactSparks(FVector Location)
+{
+	if (!ImpactSparks || !GetWorld() || Location.ContainsNaN())
+	{
+		return nullptr;
+	}
+	// use the authored effect settings; particle counts stay in niagara
+	return UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, ImpactSparks, Location);
 }
 
 void UStaffCombatComponent::Attack()
@@ -404,8 +452,22 @@ void UStaffCombatComponent::ProcessHit(const FHitResult& Hit)
 	HitTargets.Add(Target);
 	const int32 HitNumber = ComboHit;
 	const float Damage = Combo[ComboHit - 1].Damage;
+	FVector ImpactLocation = Hit.ImpactPoint;
+	if (!Hit.bBlockingHit && Hit.GetComponent())
+	{
+		// the forgiving query supplies a capsule center rather than a surface hit
+		FVector SurfacePoint;
+		if (Hit.GetComponent()->GetClosestPointOnCollision(Character->GetActorLocation(), SurfacePoint) > 0.f)
+		{
+			ImpactLocation = SurfacePoint;
+		}
+	}
 	const float AppliedDamage = UGameplayStatics::ApplyPointDamage(Target, Damage, Character->GetActorForwardVector(), Hit,
 		Character->GetController(), Character, UDamageType::StaticClass());
+	if (AppliedDamage > 0.f)
+	{
+		SpawnImpactSparks(ImpactLocation);
+	}
 	OnStaffHit.Broadcast(Target, HitNumber, AppliedDamage);
 	if (bShowCombatDebug)
 	{

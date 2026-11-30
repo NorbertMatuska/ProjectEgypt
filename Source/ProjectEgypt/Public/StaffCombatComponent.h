@@ -9,6 +9,8 @@ class UAnimMontage;
 class UAnimSequenceBase;
 class UEnhancedInputComponent;
 class UInputAction;
+class UNiagaraComponent;
+class UNiagaraSystem;
 
 UENUM(BlueprintType)
 enum class EStaffDefenseResult : uint8
@@ -78,6 +80,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Staff Combat|Parry")
 	EStaffDefenseResult ResolveIncomingAttack(const FVector& AttackDirection, AActor* Attacker);
 
+	UFUNCTION(BlueprintCallable, Category = "Staff Combat|Effects")
+	UNiagaraComponent* SpawnImpactSparks(FVector Location);
+
+	void PlayIncomingHitSparks(const FVector& AttackDirection);
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Effects")
+	TObjectPtr<UNiagaraSystem> ImpactSparks;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	TObjectPtr<UInputAction> AttackAction;
 
@@ -145,6 +155,7 @@ private:
 	void TraceStaffHits(bool bFirstActiveFrame);
 	void TraceForwardHits();
 	void ProcessHit(const FHitResult& Hit);
+	FVector GetIncomingImpactLocation(const FVector& AttackDirection) const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<ASetCharacter> Character;

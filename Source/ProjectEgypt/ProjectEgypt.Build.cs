@@ -17,6 +17,7 @@ public class ProjectEgypt : ModuleRules
 			"NavigationSystem",
 			"EnhancedInput",
 			"UMG",
+			"Niagara",
 		});
 
 		PublicIncludePaths.Add(ModuleDirectory);
