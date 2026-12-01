@@ -171,7 +171,7 @@ protected:
 	float LockOnCameraPitch = -12.f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "-45.0", ClampMax = "20.0", Units = "deg"))
-	float LockOnCloseCameraPitch = -5.f;
+	float LockOnCloseCameraPitch = -1.f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "0.0", Units = "cm"))
 	float LockOnCameraTiltStartDistance = 320.f;

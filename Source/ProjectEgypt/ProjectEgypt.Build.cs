@@ -18,6 +18,7 @@ public class ProjectEgypt : ModuleRules
 			"EnhancedInput",
 			"UMG",
 			"Niagara",
+			"AnimGraphRuntime",
 		});
 
 		PublicIncludePaths.Add(ModuleDirectory);

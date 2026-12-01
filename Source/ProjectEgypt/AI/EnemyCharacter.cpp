@@ -167,12 +167,14 @@ void AEnemyCharacter::OnAbilityHit_Implementation(const FEnemyAbility& Ability)
 
 void AEnemyCharacter::OnAbilityInterrupted_Implementation(const FEnemyAbility& Ability)
 {
+	SetAttackMirrored(false);
 	UE_LOG(LogProjectEgyptAI, Log, TEXT("%s ability %s Interrupted"), *GetName(), *Ability.AbilityName.ToString());
 	StopAnimMontage(Ability.Montage);
 }
 
 void AEnemyCharacter::OnHitReaction_Implementation()
 {
+	SetAttackMirrored(false);
 	UAnimInstance* Anim = GetMesh()->GetAnimInstance();
 	if (!Anim || !DamageAnimation)
 	{
@@ -212,6 +214,11 @@ void AEnemyCharacter::StopHitReactionAnimation()
 
 void AEnemyCharacter::ReactToPerfectParry()
 {
+	// keep the next swing readable even if another callback requests a parry reaction
+	if (const AEnemyAIController* AI = Cast<AEnemyAIController>(GetController()); AI && AI->IsComboContinuing())
+	{
+		return;
+	}
 	if (!bIsDead)
 	{
 		NextHitReactionAllowedTime = GetWorld()->GetTimeSeconds() + GetHitReactionDuration() + FMath::Max(0.f, HitReactionImmunity);
