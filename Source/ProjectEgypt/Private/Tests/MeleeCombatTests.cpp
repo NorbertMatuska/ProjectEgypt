@@ -3,6 +3,8 @@
 #include "Misc/AutomationTest.h"
 #include "AI/EnemyAIController.h"
 #include "AI/EnemyCharacter.h"
+#include "AI/EnemyAnimInstance.h"
+#include "Animation/MirrorDataTable.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
@@ -207,6 +209,206 @@ bool FEnemyMeleeTest::RunTest(const FString& Parameters)
 	AI->Tick(1.f);
 	TestEqual(TEXT("Killing an enemy during windup cancels its pending damage"), Health->GetResourceValue(), 90.f);
 	TestEqual(TEXT("Death clears the enemy ability phase"), AI->AbilityPhase, EAbilityPhase::None);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FEnemyComboTest, "ProjectEgypt.Combat.EnemyCombo",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FEnemyComboTest::RunTest(const FString& Parameters)
+{
+	FMeleeTestWorld TestWorld;
+	ASetCharacter* Player = TestWorld.World->SpawnActor<ASetCharacter>(FVector(100.f, 0.f, 100.f), FRotator(0.f, 180.f, 0.f), TestWorld.Spawn);
+	AEnemyCharacter* Enemy = TestWorld.World->SpawnActor<AEnemyCharacter>(FVector(0.f, 0.f, 100.f), FRotator::ZeroRotator, TestWorld.Spawn);
+	AAIController* PlayerController = TestWorld.World->SpawnActor<AAIController>();
+	PlayerController->Possess(Player);
+	Player->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+	Player->GetCharacterMovement()->SetComponentTickEnabled(false);
+	Enemy->GetCharacterMovement()->SetComponentTickEnabled(false);
+	AEnemyAIController* AI = Cast<AEnemyAIController>(Enemy->GetController());
+	AI->SetActorTickEnabled(false);
+	FEnemyAbility& Ability = Enemy->Abilities[0];
+	Ability.StrikeCount = 2;
+	Ability.bAlternateHands = true;
+	Ability.FollowUpDelay = 0.08f;
+	Ability.FollowUpPlayRate = 2.f;
+	UStaffCombatComponent* Combat = Player->FindComponentByClass<UStaffCombatComponent>();
+	Combat->bShowCombatDebug = false;
+	UHealthComponent* Health = Player->FindComponentByClass<UHealthComponent>();
+	const auto BeginCombo = [&]()
+	{
+		Combat->StopGuard();
+		AI->SetAwareness(EEnemyAwareness::Unaware);
+		AI->TargetActor = Player;
+		AI->CurrentAbilityIndex = 0;
+		AI->SetAwareness(EEnemyAwareness::Attacking);
+	};
+	const auto OpenImpact = [&]() { AI->Tick(AI->GetCurrentAbility()->GetWindupDuration() + 0.001f); };
+	const auto Impact = [&]() { AI->Tick(AI->GetCurrentAbility()->GetActiveDuration() + 0.001f); };
+	const auto FollowUp = [&]() { AI->Tick(Ability.FollowUpDelay + 0.001f); };
+
+	BeginCombo();
+	OpenImpact();
+	Impact();
+	TestEqual(TEXT("The first strike damages once"), Health->GetResourceValue(), 90.f);
+	TestEqual(TEXT("The next strike waits for the short combo gap"), AI->PhaseTimeRemaining, Ability.FollowUpDelay);
+	TestEqual(TEXT("A combo does not enter cooldown between strikes"), AI->AbilityCooldowns[0], 0.f);
+	FollowUp();
+	TestEqual(TEXT("The follow-up has its own windup"), AI->AbilityPhase, EAbilityPhase::Windup);
+	TestEqual(TEXT("The follow-up advances to strike two"), AI->CurrentStrikeIndex, 1);
+	TestTrue(TEXT("The follow-up uses the opposite hand"), Enemy->IsAttackMirrored());
+	TestEqual(TEXT("Follow-up animation and hit timing share the configured speed"), AI->GetCurrentAbility()->GetPlayRate(), 2.f);
+	OpenImpact();
+	Impact();
+	TestEqual(TEXT("The second strike deals a second hit"), Health->GetResourceValue(), 80.f);
+	AI->Tick(AI->GetCurrentAbility()->GetRecoveryDuration() + 0.001f);
+	TestEqual(TEXT("The complete combo returns to normal AI"), AI->GetAwareness(), EEnemyAwareness::Alerted);
+	TestFalse(TEXT("Recovery clears attack mirroring"), Enemy->IsAttackMirrored());
+	TestTrue(TEXT("Cooldown starts after the final strike"), AI->AbilityCooldowns[0] > 0.f);
+
+	BeginCombo();
+	OpenImpact();
+	Combat->StartGuard();
+	Impact();
+	TestEqual(TEXT("Parrying strike one prevents its damage"), Health->GetResourceValue(), 80.f);
+	TestTrue(TEXT("The first parry is recorded"), AI->bWasParried);
+	TestEqual(TEXT("Parrying strike one keeps the combo active"), AI->GetAwareness(), EEnemyAwareness::Attacking);
+	Combat->StopGuard();
+	FollowUp();
+	TestFalse(TEXT("A parry does not carry over to the next strike"), AI->bWasParried);
+	OpenImpact();
+	Impact();
+	TestEqual(TEXT("The follow-up can hit after parrying only strike one"), Health->GetResourceValue(), 70.f);
+
+	BeginCombo();
+	OpenImpact();
+	Combat->StartGuard();
+	Impact();
+	Combat->StopGuard();
+	FollowUp();
+	OpenImpact();
+	Combat->StartGuard();
+	Impact();
+	TestEqual(TEXT("Two timely parries prevent both hits"), Health->GetResourceValue(), 70.f);
+	TestTrue(TEXT("The final strike records its own perfect parry"), AI->bWasParried);
+	TestEqual(TEXT("The final parry opens a recovery window"), AI->AbilityPhase, EAbilityPhase::Recovery);
+	TestTrue(TEXT("Final parry recovery includes the enemy reaction"), AI->PhaseTimeRemaining >= Enemy->GetHitReactionDuration());
+	Combat->StopGuard();
+
+	BeginCombo();
+	OpenImpact();
+	Impact();
+	TestTrue(TEXT("An ordinary interruption is allowed between strikes"), AI->TryStartHitReaction(0.5f));
+	TestEqual(TEXT("Interruption clears the remaining combo"), AI->AbilityPhase, EAbilityPhase::None);
+	TestFalse(TEXT("Interruption resets the mirrored pose"), Enemy->IsAttackMirrored());
+	const float HealthAfterInterrupt = Health->GetResourceValue();
+	AI->Tick(Ability.FollowUpDelay + 0.001f);
+	TestEqual(TEXT("The canceled second strike cannot apply delayed damage"), Health->GetResourceValue(), HealthAfterInterrupt);
+
+	BeginCombo();
+	OpenImpact();
+	Impact();
+	Enemy->Die();
+	AI->Tick(2.f);
+	TestEqual(TEXT("Death clears pending combo strikes"), AI->AbilityPhase, EAbilityPhase::None);
+	TestFalse(TEXT("Death resets attack mirroring"), Enemy->IsAttackMirrored());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FEnemyVariantTest, "ProjectEgypt.Combat.EnemyVariant",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FEnemyVariantTest::RunTest(const FString& Parameters)
+{
+	UClass* TutorialClass = LoadClass<AEnemyCharacter>(nullptr, TEXT("/Game/Characters/skeleton/Blueprint/BP_Skeleton.BP_Skeleton_C"));
+	UClass* WarriorClass = LoadClass<AEnemyCharacter>(nullptr, TEXT("/Game/Characters/skeleton/Blueprint/BP_Skeleton_Warrior.BP_Skeleton_Warrior_C"));
+	UMirrorDataTable* Mirror = LoadObject<UMirrorDataTable>(nullptr, TEXT("/Game/Characters/skeleton/MDT_Skeleton.MDT_Skeleton"));
+	if (!TestNotNull(TEXT("Tutorial skeleton"), TutorialClass) || !TestNotNull(TEXT("Warrior skeleton"), WarriorClass) ||
+		!TestNotNull(TEXT("Skeleton mirror mapping"), Mirror))
+	{
+		return false;
+	}
+	const AEnemyCharacter* Tutorial = TutorialClass->GetDefaultObject<AEnemyCharacter>();
+	const AEnemyCharacter* Warrior = WarriorClass->GetDefaultObject<AEnemyCharacter>();
+	TestTrue(TEXT("The warrior is a separate child Blueprint"), WarriorClass != TutorialClass && WarriorClass->IsChildOf(TutorialClass));
+	TestEqual(TEXT("The tutorial keeps one strike"), Tutorial->GetAbilities()[0].StrikeCount, 1);
+	TestEqual(TEXT("The warrior uses a two-strike ability"), Warrior->GetAbilities()[0].StrikeCount, 2);
+	TestTrue(TEXT("The warrior alternates attack hands"), Warrior->GetAbilities()[0].bAlternateHands);
+	TestTrue(TEXT("The warrior keeps its single attack too"), Warrior->GetAbilities().Num() > 1 && Warrior->GetAbilities()[1].StrikeCount == 1);
+	TestEqual(TEXT("Both tiers use the same character model"), Warrior->GetMesh()->GetSkeletalMeshAsset(), Tutorial->GetMesh()->GetSkeletalMeshAsset());
+	TestTrue(TEXT("The tutorial has an identifying tag"), Tutorial->ActorHasTag(TEXT("Enemy.Skeleton.Tutorial")));
+	TestTrue(TEXT("The warrior has an identifying tag"), Warrior->ActorHasTag(TEXT("Enemy.Skeleton.Warrior")));
+	TestFalse(TEXT("The warrior does not retain the tutorial tag"), Warrior->ActorHasTag(TEXT("Enemy.Skeleton.Tutorial")));
+
+	FMeleeTestWorld TestWorld;
+	AEnemyCharacter* Normal = TestWorld.World->SpawnActor<AEnemyCharacter>(WarriorClass, FVector(0.f, 0.f, 100.f), FRotator::ZeroRotator, TestWorld.Spawn);
+	AEnemyCharacter* Mirrored = TestWorld.World->SpawnActor<AEnemyCharacter>(WarriorClass, FVector(1000.f, 0.f, 100.f), FRotator::ZeroRotator, TestWorld.Spawn);
+	for (AEnemyCharacter* Enemy : {Normal, Mirrored})
+	{
+		Enemy->GetController()->SetActorTickEnabled(false);
+		Enemy->GetCharacterMovement()->SetComponentTickEnabled(false);
+		Enemy->GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+		Enemy->OnAbilityStarted(Enemy->GetAbilities()[0]);
+	}
+	Mirrored->SetAttackMirrored(true);
+	for (AEnemyCharacter* Enemy : {Normal, Mirrored})
+	{
+		Enemy->GetMesh()->TickAnimation(0.25f, false);
+		Enemy->GetMesh()->RefreshBoneTransforms();
+	}
+	UEnemyAnimInstance* Anim = Cast<UEnemyAnimInstance>(Mirrored->GetMesh()->GetAnimInstance());
+	if (!TestNotNull(TEXT("The animation Blueprint uses the enemy animation base"), Anim))
+	{
+		return false;
+	}
+	TestTrue(TEXT("The animation instance receives the mirror flag"), Anim->bMirrorAttack);
+	const FVector Axis = Mirror->MirrorAxis == EAxis::X ? FVector(1.f, 0.f, 0.f) : FVector(0.f, 1.f, 0.f);
+	const FVector OriginalRight = Normal->GetMesh()->GetBoneLocation(TEXT("RightHand"), EBoneSpaces::ComponentSpace);
+	const FVector MirroredLeft = Mirrored->GetMesh()->GetBoneLocation(TEXT("LeftHand"), EBoneSpaces::ComponentSpace);
+	TestTrue(TEXT("The actual pose swaps the attacking hand across the mirror plane"),
+		MirroredLeft.Equals(OriginalRight.MirrorByVector(Axis), 3.f));
+
+	ASetCharacter* Player = TestWorld.World->SpawnActor<ASetCharacter>(FVector(50.f, 0.f, 100.f), FRotator(0.f, 180.f, 0.f), TestWorld.Spawn);
+	AAIController* PlayerController = TestWorld.World->SpawnActor<AAIController>();
+	PlayerController->Possess(Player);
+	Player->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+	Player->GetCharacterMovement()->SetComponentTickEnabled(false);
+	UStaffCombatComponent* Combat = Player->FindComponentByClass<UStaffCombatComponent>();
+	Combat->bShowCombatDebug = false;
+	AEnemyAIController* AI = Cast<AEnemyAIController>(Normal->GetController());
+	UAnimInstance* EnemyAnim = Normal->GetMesh()->GetAnimInstance();
+	const auto StartAbility = [&](int32 Index)
+	{
+		Combat->StopGuard();
+		AI->SetAwareness(EEnemyAwareness::Unaware);
+		AI->TargetActor = Player;
+		AI->CurrentAbilityIndex = Index;
+		AI->SetAwareness(EEnemyAwareness::Attacking);
+	};
+	const auto ParryStrike = [&]()
+	{
+		AI->Tick(AI->GetCurrentAbility()->GetWindupDuration() + 0.001f);
+		Combat->StartGuard();
+		AI->Tick(AI->GetCurrentAbility()->GetActiveDuration() + 0.001f);
+	};
+	StartAbility(0);
+	ParryStrike();
+	TestTrue(TEXT("The real warrior records the first parry"), AI->bWasParried);
+	TestTrue(TEXT("The real warrior still has a follow-up"), AI->IsComboContinuing());
+	TestNull(TEXT("The first parry does not create a damage montage"), Normal->HitReactionMontage.Get());
+	TestFalse(TEXT("The first parry does not schedule a damage animation"), TestWorld.World->GetTimerManager().IsTimerActive(Normal->HitReactionAnimationTimer));
+	TestTrue(TEXT("The first parry leaves the attack montage playing"), EnemyAnim->Montage_IsPlaying(Normal->GetAbilities()[0].Montage));
+	Normal->ReactToPerfectParry();
+	TestNull(TEXT("Direct reaction requests cannot obscure a pending follow-up"), Normal->HitReactionMontage.Get());
+	Combat->StopGuard();
+	AI->Tick(Normal->GetAbilities()[0].FollowUpDelay + 0.001f);
+	TestTrue(TEXT("The mirrored second strike starts after the first parry"), Normal->IsAttackMirrored());
+	ParryStrike();
+	TestFalse(TEXT("There is no follow-up after the final strike"), AI->IsComboContinuing());
+	TestNotNull(TEXT("Parrying the final strike plays the damage reaction"), Normal->HitReactionMontage.Get());
+	StartAbility(1);
+	ParryStrike();
+	TestNotNull(TEXT("The separate single attack keeps its parry reaction"), Normal->HitReactionMontage.Get());
 	return true;
 }
 

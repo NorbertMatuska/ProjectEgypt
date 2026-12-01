@@ -28,6 +28,10 @@ public:
 	float GetHitReactionDuration() const { return FMath::Max(0.05f, HitReactionDuration); }
 	void ReactToPerfectParry();
 
+	UFUNCTION(BlueprintPure, Category = "AI|Combat")
+	bool IsAttackMirrored() const { return bMirrorAttack; }
+	void SetAttackMirrored(bool bMirrored) { bMirrorAttack = bMirrored; }
+
 	const TArray<TObjectPtr<AActor>>& GetPatrolPoints() const { return PatrolPoints; }
 	const TArray<FEnemyAbility>& GetAbilities() const { return Abilities; }
 
@@ -103,11 +107,14 @@ private:
 	friend class FEnemyHitReactionTest;
 	friend class FEnemyReactionAnimationTest;
 	friend class FEnemyAttackMovementTest;
+	friend class FEnemyComboTest;
+	friend class FEnemyVariantTest;
 	void StopHitReactionAnimation();
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimMontage> HitReactionMontage;
 	FTimerHandle HitReactionAnimationTimer;
 	double NextHitReactionAllowedTime = 0.0;
+	bool bMirrorAttack = false;
 
 };

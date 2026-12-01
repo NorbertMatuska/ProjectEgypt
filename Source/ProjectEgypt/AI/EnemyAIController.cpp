@@ -212,7 +212,7 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 								break;
 							}
 							AbilityPhase = EAbilityPhase::Recovery;
-							PhaseTimeRemaining = Ability->GetRecoveryDuration();
+							PhaseTimeRemaining = GetStrikeRecoveryTime();
 							StopAttackMovement();
 						}
 						break;
@@ -221,6 +221,12 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 				{
 					PhaseTimeRemaining -= DeltaSeconds;
 					if (PhaseTimeRemaining <= 0) {
+						if (HasFollowUpStrike())
+						{
+							++CurrentStrikeIndex;
+							BeginAbilityStrike();
+							break;
+						}
 						AbilityPhase = EAbilityPhase::None;
 						AbilityCooldowns[CurrentAbilityIndex] = Ability->Cooldown;
 						SetAwareness(EEnemyAwareness::Alerted);
@@ -338,6 +344,11 @@ void AEnemyAIController::SetAwareness(EEnemyAwareness NewAwareness)
 
 	if (Awareness != EEnemyAwareness::Attacking) {
 		CurrentAbilityIndex = INDEX_NONE;
+		CurrentStrikeIndex = 0;
+		if (AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn()))
+		{
+			Enemy->SetAttackMirrored(false);
+		}
 	}
 
 	EnterAwarenessState(Awareness);
@@ -366,12 +377,8 @@ void AEnemyAIController::EnterAwarenessState(EEnemyAwareness NewAwareness)
 			SetFocus(Target);
 			if (const FEnemyAbility* Ability = GetCurrentAbility()) 
 			{
-				AbilityPhase = EAbilityPhase::Windup;
-				PhaseTimeRemaining = Ability->GetWindupDuration();
-				bWasParried = false;
-				AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn());
-				Enemy->OnAbilityStarted(*Ability);
-				StartAttackMovement(*Ability);
+				CurrentStrikeIndex = 0;
+				BeginAbilityStrike();
 			}
 		}
 		else 
@@ -489,6 +496,12 @@ int32 AEnemyAIController::FindUsableAbility(float DistanceToTarget) const
 
 const FEnemyAbility* AEnemyAIController::GetCurrentAbility() const
 {
+	const FEnemyAbility* Definition = GetAbilityDefinition();
+	return Definition && CurrentStrikeIndex > 0 ? &FollowUpAbility : Definition;
+}
+
+const FEnemyAbility* AEnemyAIController::GetAbilityDefinition() const
+{
 	const AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn());
 	if (Enemy) 
 	{
@@ -497,6 +510,47 @@ const FEnemyAbility* AEnemyAIController::GetCurrentAbility() const
 		}
 	}
 	return nullptr;
+}
+
+bool AEnemyAIController::HasFollowUpStrike() const
+{
+	const FEnemyAbility* Definition = GetAbilityDefinition();
+	return Definition && CurrentStrikeIndex + 1 < FMath::Clamp(Definition->StrikeCount, 1, 8);
+}
+
+bool AEnemyAIController::IsComboContinuing() const
+{
+	return Awareness == EEnemyAwareness::Attacking && HasFollowUpStrike();
+}
+
+float AEnemyAIController::GetStrikeRecoveryTime() const
+{
+	const FEnemyAbility* Ability = GetCurrentAbility();
+	return HasFollowUpStrike() ? FMath::Max(0.f, GetAbilityDefinition()->FollowUpDelay) :
+		Ability ? Ability->GetRecoveryDuration() : 0.f;
+}
+
+void AEnemyAIController::BeginAbilityStrike()
+{
+	const FEnemyAbility* Definition = GetAbilityDefinition();
+	AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn());
+	if (!Definition || !Enemy || Enemy->IsDead() || !TargetActor.IsValid())
+	{
+		SetAwareness(EEnemyAwareness::Unaware);
+		return;
+	}
+	if (CurrentStrikeIndex > 0)
+	{
+		FollowUpAbility = *Definition;
+		FollowUpAbility.MontagePlayRate = FMath::Max(0.1f, Definition->FollowUpPlayRate);
+	}
+	const FEnemyAbility* Strike = GetCurrentAbility();
+	Enemy->SetAttackMirrored(Definition->bAlternateHands && CurrentStrikeIndex % 2 == 1);
+	AbilityPhase = EAbilityPhase::Windup;
+	PhaseTimeRemaining = Strike->GetWindupDuration();
+	bWasParried = false;
+	Enemy->OnAbilityStarted(*Strike);
+	StartAttackMovement(*Strike);
 }
 
 FAIMoveRequest AEnemyAIController::BuildChaseMoveRequest(AActor* Target) const
@@ -691,6 +745,7 @@ void AEnemyAIController::StopForDeath()
 	}
 	AbilityPhase = EAbilityPhase::None;
 	CurrentAbilityIndex = INDEX_NONE;
+	CurrentStrikeIndex = 0;
 	TargetActor.Reset();
 	HitReactionTimeRemaining = 0.f;
 	Awareness = EEnemyAwareness::Unaware;
@@ -711,9 +766,14 @@ void AEnemyAIController::NotifyParried() {
 		bWasParried = true;
 		if (const FEnemyAbility* Ability = GetCurrentAbility())
 		{
-			const float RecoveryTime = Ability->GetRecoveryDuration();
+			const float RecoveryTime = GetStrikeRecoveryTime();
 			AbilityPhase = EAbilityPhase::Recovery;
 			PhaseTimeRemaining = RecoveryTime;
+			// an early deflection blocks this strike while the combo continues
+			if (HasFollowUpStrike())
+			{
+				return;
+			}
 			if (AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn()))
 			{
 				Enemy->OnAbilityInterrupted(*Ability);
