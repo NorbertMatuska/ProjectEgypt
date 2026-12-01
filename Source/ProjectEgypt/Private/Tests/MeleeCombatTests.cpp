@@ -13,6 +13,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/Engine.h"
+#include "Engine/Blueprint.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -403,6 +404,15 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGuardInputTest, "ProjectEgypt.Combat.GuardInpu
 
 bool FGuardInputTest::RunTest(const FString& Parameters)
 {
+#if WITH_EDITORONLY_DATA
+	UBlueprint* PlayerBlueprint = LoadObject<UBlueprint>(nullptr, TEXT("/Game/Player/BP_SetCharacter.BP_SetCharacter"));
+	if (!TestNotNull(TEXT("Player Blueprint asset"), PlayerBlueprint) ||
+		!TestTrue(TEXT("The saved player Blueprint compiles without errors"),
+			PlayerBlueprint->Status == BS_UpToDate || PlayerBlueprint->Status == BS_UpToDateWithWarnings))
+	{
+		return false;
+	}
+#endif
 	UClass* PlayerClass = LoadClass<ASetCharacter>(nullptr, TEXT("/Game/Player/BP_SetCharacter.BP_SetCharacter_C"));
 	if (!TestNotNull(TEXT("Player Blueprint"), PlayerClass))
 	{
