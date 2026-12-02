@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
+#include "Components/WidgetComponent.h"
 #include "AI/EnemyAbility.h"
 #include "Engine/TimerHandle.h"
 #include "EnemyCharacter.generated.h"
@@ -58,8 +59,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "AI|Combat")
 	void NotifyParried();
 
+	UPROPERTY(VisibleAnywhere, Category = "AI|Widgets")
+	TObjectPtr<UWidgetComponent> OverheadWidget;
+
 protected:
 	virtual void BeginPlay() override;
+	virtual void PossessedBy(AController* NewController) override;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI|Health")
 	TObjectPtr<UHealthComponent> HealthComponent;
