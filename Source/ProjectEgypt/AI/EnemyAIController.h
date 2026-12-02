@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "AIController.h"
 #include "Perception/AIPerceptionTypes.h"
+#include "AI/EnemyAbility.h"
 #include "EnemyAIController.generated.h"
 
 class UAIPerceptionComponent;
@@ -70,6 +71,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "AI|Combat")
 	bool IsAttackCommitted() const;
+
+	UFUNCTION(BlueprintPure, Category = "AI|Combat")
+	bool IsComboContinuing() const;
 
 protected:
 	// called when this controller takes control of a pawn
@@ -164,6 +168,12 @@ private:
 	friend class FEnemyReactionAnimationTest;
 	friend class FEnemyChaseTest;
 	friend class FEnemyAttackMovementTest;
+	friend class FEnemyComboTest;
+	friend class FEnemyVariantTest;
+	const FEnemyAbility* GetAbilityDefinition() const;
+	bool HasFollowUpStrike() const;
+	void BeginAbilityStrike();
+	float GetStrikeRecoveryTime() const;
 	void StartAttackMovement(const FEnemyAbility& Ability);
 	void UpdateAttackMovement(float DeltaSeconds, const FEnemyAbility& Ability);
 	void StopAttackMovement();
@@ -219,4 +229,8 @@ private:
 
 	// set by NotifyParried during the Active phase, checked when Active ends to skip the hit. reset when a new ability starts
 	bool bWasParried = false;
+	int32 CurrentStrikeIndex = 0;
+
+	UPROPERTY(Transient)
+	FEnemyAbility FollowUpAbility;
 };

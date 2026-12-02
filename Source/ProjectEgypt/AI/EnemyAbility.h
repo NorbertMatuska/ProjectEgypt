@@ -56,6 +56,18 @@ struct PROJECTEGYPT_API FEnemyAbility
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability", meta = (ClampMin = "0.1"))
 	float MontagePlayRate = 1.f;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Combo", meta = (ClampMin = "1", ClampMax = "8"))
+	int32 StrikeCount = 1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Combo", meta = (ClampMin = "0.0", Units = "s"))
+	float FollowUpDelay = 0.08f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Combo", meta = (ClampMin = "0.1"))
+	float FollowUpPlayRate = 1.75f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Combo")
+	bool bAlternateHands = false;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Movement", meta = (ClampMin = "0.0", Units = "cm/s"))
 	float WindupTrackingSpeed = 0.f;
 
