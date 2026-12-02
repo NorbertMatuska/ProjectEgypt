@@ -43,6 +43,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Death")
 	bool IsDead() const { return bIsDead; }
 
+	UFUNCTION(BlueprintPure, Category = "Movement|Dodge")
+	bool IsDodging() const { return bIsDodging; }
+
 	UFUNCTION(BlueprintPure, Category = "Hit Reaction")
 	bool IsHitReacting() const { return bIsHitReacting; }
 
@@ -228,6 +231,7 @@ private:
 	friend class FStaffParryTest;
 	friend class FGuardInputTest;
 	friend class FPlayerHitReactionTest;
+	friend class FEnemyLeapTest;
 	friend class FLockOnCameraTest;
 	friend class FLockOnCatchUpTest;
 	friend class FLockOnMovementTest;
