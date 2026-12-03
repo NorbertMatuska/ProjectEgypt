@@ -1,5 +1,6 @@
 #include "AI/EnemyCharacter.h"
 #include "AI/EnemyAIController.h"
+#include "AI/EnemyOverheadWidget.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -35,6 +36,10 @@ AEnemyCharacter::AEnemyCharacter()
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	HealthComponent = CreateDefaultSubobject<UHealthComponent>(TEXT("HealthComponent"));
 
+	OverheadWidget = CreateDefaultSubobject<UWidgetComponent>(TEXT("OverheadWidget"));
+	OverheadWidget->SetupAttachment(GetRootComponent());
+	OverheadWidget->SetRelativeLocation(FVector(0.f, 0.f, GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() + 10.f));
+
 	//every enemy has this tag inherently, so player camera view can lock onto them
 	Tags.AddUnique(FName(TEXT("LockOnTarget")));
 
@@ -65,8 +70,29 @@ void AEnemyCharacter::BeginPlay()
 {
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 	GetMesh()->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	// the overhead display must not block weapon traces
+	OverheadWidget->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	OverheadWidget->SetCanEverAffectNavigation(false);
 	HealthComponent->OnResourceDepleted.AddUniqueDynamic(this, &AEnemyCharacter::Die);
 	Super::BeginPlay();
+
+	// after Super, so the health component has its starting values and the widget component has created its widget
+	if (UEnemyOverheadWidget* Overhead = Cast<UEnemyOverheadWidget>(OverheadWidget->GetUserWidgetObject()))
+	{
+		Overhead->BindToHealth(HealthComponent);
+		Overhead->BindToController(Cast<AEnemyAIController>(GetController()));
+	}
+}
+
+void AEnemyCharacter::PossessedBy(AController* NewController)
+{
+	Super::PossessedBy(NewController);
+
+	// possession can happen before or after BeginPlay, so bind the awareness marker from both places
+	if (UEnemyOverheadWidget* Overhead = Cast<UEnemyOverheadWidget>(OverheadWidget->GetUserWidgetObject()))
+	{
+		Overhead->BindToController(Cast<AEnemyAIController>(NewController));
+	}
 }
 
 float AEnemyCharacter::TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser)

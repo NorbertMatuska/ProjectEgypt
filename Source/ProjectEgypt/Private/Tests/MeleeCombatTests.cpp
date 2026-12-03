@@ -39,16 +39,16 @@ namespace
 {
 	struct FMeleeTestWorld
 	{
-		UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+		UGameInstance* GameInstance = nullptr;
+		UWorld* World = nullptr;
 		FActorSpawnParameters Spawn;
 
 		FMeleeTestWorld()
 		{
-			FWorldContext& Context = GEngine->CreateNewWorldContext(EWorldType::Game);
-			Context.SetCurrentWorld(World);
-			UGameInstance* GameInstance = NewObject<UGameInstance>(GEngine);
-			World->SetGameInstance(GameInstance);
-			Context.OwningGameInstance = GameInstance;
+			// widgets need the game instance's world context too
+			GameInstance = NewObject<UGameInstance>(GEngine);
+			GameInstance->InitializeStandalone();
+			World = GameInstance->GetWorld();
 			World->GetWorldSettings()->DefaultGameMode = AGameModeBase::StaticClass();
 			World->SetGameMode(FURL());
 			World->InitializeActorsForPlay(FURL());
@@ -59,6 +59,7 @@ namespace
 		~FMeleeTestWorld()
 		{
 			World->EndPlay(EEndPlayReason::Quit);
+			GameInstance->Shutdown();
 			GEngine->DestroyWorldContext(World);
 			World->DestroyWorld(false);
 		}
