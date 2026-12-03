@@ -863,17 +863,18 @@ bool FLockOnCameraTest::RunTest(const FString& Parameters)
 	Target->SetActorLocation(FVector(50.f, 50.f, 500.f));
 	Player->UpdateLockOn(0.1f);
 	const float FirstClosePitch = FRotator::NormalizeAxis(Controller->GetControlRotation().Pitch);
-	TestTrue(TEXT("Closing distance gently tilts up without snapping"), FirstClosePitch > Player->LockOnCameraPitch &&
-		FirstClosePitch < Player->LockOnCloseCameraPitch);
+	const float MinPitch = FMath::Min(Player->LockOnCameraPitch, Player->LockOnCloseCameraPitch);
+	const float MaxPitch = FMath::Max(Player->LockOnCameraPitch, Player->LockOnCloseCameraPitch);
+	TestTrue(TEXT("Closing distance blends toward the close-range pitch without snapping"),
+		FirstClosePitch > MinPitch && FirstClosePitch < MaxPitch);
 	TestTrue(TEXT("Lock-on still pans horizontally toward the target"), Controller->GetControlRotation().Yaw > 1.f);
 	Player->UpdateLockOn(3.f);
-	TestTrue(TEXT("Close range settles at a bounded upward tilt despite target height"), FMath::IsNearlyZero(
+	TestTrue(TEXT("Close range settles at its configured tilt despite target height"), FMath::IsNearlyZero(
 		FMath::FindDeltaAngleDegrees(Player->LockOnCloseCameraPitch, Controller->GetControlRotation().Pitch), 0.01f));
 	Target->SetActorLocation(FVector(400.f, 0.f, 100.f));
 	Player->UpdateLockOn(0.1f);
 	const float RetreatPitch = FRotator::NormalizeAxis(Controller->GetControlRotation().Pitch);
-	TestTrue(TEXT("Retreating eases back toward the normal tilt"), RetreatPitch > Player->LockOnCameraPitch &&
-		RetreatPitch < Player->LockOnCloseCameraPitch);
+	TestTrue(TEXT("Retreating eases back toward the normal tilt"), RetreatPitch > MinPitch && RetreatPitch < MaxPitch);
 	Player->LockOnCameraIdleTime = 0.f;
 	Controller->SetControlRotation(FRotator(Player->LockOnCameraPitch, 0.f, 0.f));
 	Player->SetActorLocation(FVector(0.f, 10.f, 100.f));
@@ -1309,6 +1310,41 @@ bool FEnemyLeapTest::RunTest(const FString& Parameters)
 	UHealthComponent* Health = Player->FindComponentByClass<UHealthComponent>();
 	UCharacterMovementComponent* Movement = Enemy->GetCharacterMovement();
 	Movement->SetMovementMode(MOVE_Walking);
+	const ASetCharacter* CameraDefaults = LoadClass<ASetCharacter>(nullptr,
+		TEXT("/Game/Player/BP_SetCharacter.BP_SetCharacter_C"))->GetDefaultObject<ASetCharacter>();
+	Player->CameraBoom->TargetOffset = CameraDefaults->CameraBoom->TargetOffset;
+	Player->CameraBoom->TargetArmLength = CameraDefaults->CameraBoom->TargetArmLength;
+	const FVector CameraOffset = Player->CameraBoom->TargetOffset;
+	const float CameraArm = Player->CameraBoom->TargetArmLength;
+	Player->bIsLockedOn = true;
+	Player->LockOnTarget = Enemy;
+	Player->bDrawLockOnMarker = false;
+	Player->SetActorRotation(FRotator(0.f, 180.f, 0.f));
+	Cast<AAIController>(Player->GetController())->bSetControlRotationFromPawnOrientation = false;
+	Player->GetController()->SetControlRotation(FRotator(Player->LockOnCameraPitch, 180.f, 0.f));
+	bool bRecordAirCamera = true;
+	float PeakCameraLift = 0.f;
+	float PeakCameraPullback = 0.f;
+	float PeakTargetViewAngle = 0.f;
+	float PeakPitchStep = 0.f;
+	const auto UpdateCamera = [&]
+	{
+		const float PreviousPitch = Player->GetControlRotation().Pitch;
+		Player->UpdateLockOn(1.f / 120.f);
+		Player->UpdateLockOnCameraFraming(1.f / 120.f);
+		Player->CameraBoom->TickComponent(1.f / 120.f, LEVELTICK_All, nullptr);
+		if (bRecordAirCamera && Player->GetLockOnAirborneHeight() > 0.f)
+		{
+			PeakCameraLift = FMath::Max(PeakCameraLift, static_cast<float>(Player->CameraBoom->TargetOffset.Z - CameraOffset.Z));
+			PeakCameraPullback = FMath::Max(PeakCameraPullback, Player->CameraBoom->TargetArmLength - CameraArm);
+			PeakPitchStep = FMath::Max(PeakPitchStep, FMath::Abs(FMath::FindDeltaAngleDegrees(PreviousPitch, Player->GetControlRotation().Pitch)));
+			const FVector ToEnemy = Player->GetLockOnTargetPoint(Enemy) + FVector(0.f, 0.f, 30.f) - Player->FollowCamera->GetComponentLocation();
+			const float ViewAngle = FMath::RadiansToDegrees(FMath::Atan2(FVector::DotProduct(ToEnemy, Player->FollowCamera->GetUpVector()),
+				FVector::DotProduct(ToEnemy, Player->FollowCamera->GetForwardVector())));
+			PeakTargetViewAngle = FMath::Max(PeakTargetViewAngle, FMath::Abs(ViewAngle));
+		}
+	};
+	for (int32 Frame = 0; Frame < 120; ++Frame) { UpdateCamera(); }
 	const auto BeginLeap = [&]
 	{
 		AI->SetAwareness(EEnemyAwareness::Unaware);
@@ -1320,6 +1356,7 @@ bool FEnemyLeapTest::RunTest(const FString& Parameters)
 	{
 		Movement->TickComponent(1.f / 120.f, LEVELTICK_All, nullptr);
 		AI->Tick(1.f / 120.f);
+		UpdateCamera();
 	};
 	BeginLeap();
 	TestEqual(TEXT("The leap begins by retreating"), AI->AbilityPhase, EAbilityPhase::Retreat);
@@ -1333,6 +1370,7 @@ bool FEnemyLeapTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The character visibly rises before travelling forward"), Enemy->GetActorLocation().Z > RiseStart.Z + 100.f);
 	TestEqual(TEXT("The apex starts the leap toward the player"), AI->AbilityPhase, EAbilityPhase::Leaping);
 	TestTrue(TEXT("The airborne slam is committed"), AI->IsAttackCommitted());
+	TestEqual(TEXT("An airborne target suspends idle recentering"), Player->LockOnCameraIdleTime, 0.f);
 	TestFalse(TEXT("The slam cannot be parried"), AI->IsInParryWindow());
 	AI->NotifyParried();
 	TestEqual(TEXT("A parry notification does not cancel the leap"), AI->AbilityPhase, EAbilityPhase::Leaping);
@@ -1345,6 +1383,20 @@ bool FEnemyLeapTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The leap lands on the real floor"), Movement->IsMovingOnGround());
 	TestEqual(TEXT("Landing enters recovery"), AI->AbilityPhase, EAbilityPhase::Recovery);
 	TestEqual(TEXT("Landing deals one area hit"), Health->GetResourceValue(), 100.f - Leap.Damage);
+	const float VerticalHalfFOV = FMath::RadiansToDegrees(FMath::Atan(FMath::Tan(FMath::DegreesToRadians(
+		Player->FollowCamera->FieldOfView * 0.5f)) / Player->FollowCamera->AspectRatio));
+	TestTrue(TEXT("The actual high leap lifts the camera"), PeakCameraLift > 100.f);
+	TestTrue(TEXT("The camera pulls back to frame the airborne enemy"), PeakCameraPullback > 100.f);
+	TestTrue(FString::Printf(TEXT("The airborne enemy stays within the vertical view (%.1f / %.1f degrees)"),
+		PeakTargetViewAngle, VerticalHalfFOV), PeakTargetViewAngle < VerticalHalfFOV);
+	TestTrue(TEXT("Vertical tracking does not snap its pitch"), PeakPitchStep < 1.6f);
+	for (int32 Frame = 0; Frame < 360; ++Frame) { UpdateCamera(); }
+	TestTrue(TEXT("Landing restores the original camera height"), Player->CameraBoom->TargetOffset.Equals(CameraOffset, 0.1f));
+	TestTrue(TEXT("Landing restores the original camera distance"), FMath::IsNearlyEqual(Player->CameraBoom->TargetArmLength, CameraArm, 0.1f));
+	TestTrue(TEXT("Landing settles back to the close-range tilt"), FMath::Abs(FMath::FindDeltaAngleDegrees(
+		Player->GetControlRotation().Pitch, Player->LockOnCloseCameraPitch)) < 0.1f);
+	bRecordAirCamera = false;
+	Player->ClearLockOn();
 	AI->Tick(0.01f);
 	TestEqual(TEXT("Recovery does not repeat the landing damage"), Health->GetResourceValue(), 100.f - Leap.Damage);
 	AI->Tick(Leap.GetRecoveryDuration() + 0.01f);
