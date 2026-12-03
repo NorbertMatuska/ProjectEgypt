@@ -114,6 +114,9 @@ private:
 	friend class FEnemyAttackMovementTest;
 	friend class FEnemyComboTest;
 	friend class FEnemyVariantTest;
+	friend class FEnemyLeapTest;
+	friend class FEnemyAbilitySelectionTest;
+	void ApplyLeapImpact(const FEnemyAbility& Ability);
 	void StopHitReactionAnimation();
 
 	UPROPERTY(Transient)

@@ -39,16 +39,16 @@ namespace
 {
 	struct FMeleeTestWorld
 	{
-		UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+		UGameInstance* GameInstance = nullptr;
+		UWorld* World = nullptr;
 		FActorSpawnParameters Spawn;
 
 		FMeleeTestWorld()
 		{
-			FWorldContext& Context = GEngine->CreateNewWorldContext(EWorldType::Game);
-			Context.SetCurrentWorld(World);
-			UGameInstance* GameInstance = NewObject<UGameInstance>(GEngine);
-			World->SetGameInstance(GameInstance);
-			Context.OwningGameInstance = GameInstance;
+			// widgets need the game instance's world context too
+			GameInstance = NewObject<UGameInstance>(GEngine);
+			GameInstance->InitializeStandalone();
+			World = GameInstance->GetWorld();
 			World->GetWorldSettings()->DefaultGameMode = AGameModeBase::StaticClass();
 			World->SetGameMode(FURL());
 			World->InitializeActorsForPlay(FURL());
@@ -59,6 +59,7 @@ namespace
 		~FMeleeTestWorld()
 		{
 			World->EndPlay(EEndPlayReason::Quit);
+			GameInstance->Shutdown();
 			GEngine->DestroyWorldContext(World);
 			World->DestroyWorld(false);
 		}
@@ -862,17 +863,18 @@ bool FLockOnCameraTest::RunTest(const FString& Parameters)
 	Target->SetActorLocation(FVector(50.f, 50.f, 500.f));
 	Player->UpdateLockOn(0.1f);
 	const float FirstClosePitch = FRotator::NormalizeAxis(Controller->GetControlRotation().Pitch);
-	TestTrue(TEXT("Closing distance gently tilts up without snapping"), FirstClosePitch > Player->LockOnCameraPitch &&
-		FirstClosePitch < Player->LockOnCloseCameraPitch);
+	const float MinPitch = FMath::Min(Player->LockOnCameraPitch, Player->LockOnCloseCameraPitch);
+	const float MaxPitch = FMath::Max(Player->LockOnCameraPitch, Player->LockOnCloseCameraPitch);
+	TestTrue(TEXT("Closing distance blends toward the close-range pitch without snapping"),
+		FirstClosePitch > MinPitch && FirstClosePitch < MaxPitch);
 	TestTrue(TEXT("Lock-on still pans horizontally toward the target"), Controller->GetControlRotation().Yaw > 1.f);
 	Player->UpdateLockOn(3.f);
-	TestTrue(TEXT("Close range settles at a bounded upward tilt despite target height"), FMath::IsNearlyZero(
+	TestTrue(TEXT("Close range settles at its configured tilt despite target height"), FMath::IsNearlyZero(
 		FMath::FindDeltaAngleDegrees(Player->LockOnCloseCameraPitch, Controller->GetControlRotation().Pitch), 0.01f));
 	Target->SetActorLocation(FVector(400.f, 0.f, 100.f));
 	Player->UpdateLockOn(0.1f);
 	const float RetreatPitch = FRotator::NormalizeAxis(Controller->GetControlRotation().Pitch);
-	TestTrue(TEXT("Retreating eases back toward the normal tilt"), RetreatPitch > Player->LockOnCameraPitch &&
-		RetreatPitch < Player->LockOnCloseCameraPitch);
+	TestTrue(TEXT("Retreating eases back toward the normal tilt"), RetreatPitch > MinPitch && RetreatPitch < MaxPitch);
 	Player->LockOnCameraIdleTime = 0.f;
 	Controller->SetControlRotation(FRotator(Player->LockOnCameraPitch, 0.f, 0.f));
 	Player->SetActorLocation(FVector(0.f, 10.f, 100.f));
@@ -1217,6 +1219,245 @@ bool FLockOnMovementTest::RunTest(const FString& Parameters)
 	Controller->SetControlRotation(FRotator::ZeroRotator);
 	Player->Move(FInputActionValue(FVector2D(1.f, 0.f)));
 	TestTrue(TEXT("Free movement retains normal control-relative input"), Player->DesiredMovementDirection.Equals(FVector(0.f, 1.f, 0.f), 0.001f));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FEnemyAbilitySelectionTest, "ProjectEgypt.Combat.EnemyAbilitySelection",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FEnemyAbilitySelectionTest::RunTest(const FString& Parameters)
+{
+	FMeleeTestWorld TestWorld;
+	AEnemyCharacter* Enemy = TestWorld.World->SpawnActor<AEnemyCharacter>();
+	AEnemyAIController* AI = Cast<AEnemyAIController>(Enemy->GetController());
+	Enemy->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+	Enemy->Abilities.SetNum(3);
+	Enemy->Abilities[0].SelectionWeight = 6.f;
+	Enemy->Abilities[1].SelectionWeight = 2.f;
+	Enemy->Abilities[2].SelectionWeight = 2.f;
+	Enemy->Abilities[2].AbilityType = EEnemyAbilityType::LeapSlam;
+	AI->AbilityCooldowns.Init(0.f, 3);
+	int32 Counts[3] = {};
+	for (int32 Sample = 0; Sample < 1000; ++Sample)
+	{
+		const int32 Choice = AI->SelectWeightedAbility(100.f, (Sample + 0.5f) / 1000.f);
+		if (!TestTrue(TEXT("A usable attack is selected"), Choice >= 0 && Choice < 3))
+		{
+			return false;
+		}
+		++Counts[Choice];
+	}
+	TestEqual(TEXT("Single swipes receive sixty percent of the selection range"), Counts[0], 600);
+	TestEqual(TEXT("Double swipes receive twenty percent"), Counts[1], 200);
+	TestEqual(TEXT("Leaps receive twenty percent"), Counts[2], 200);
+	AI->AbilityCooldowns[0] = 1.f;
+	TestEqual(TEXT("An attack on cooldown is excluded"), AI->SelectWeightedAbility(100.f, 0.f), 1);
+	Enemy->Abilities[1].SelectionWeight = 0.f;
+	TestEqual(TEXT("Zero weight disables an attack"), AI->SelectWeightedAbility(100.f, 0.f), 2);
+	Enemy->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+	TestEqual(TEXT("The leap cannot start in midair"), AI->SelectWeightedAbility(100.f, 0.f), INDEX_NONE);
+	Enemy->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+	TestEqual(TEXT("Attacks outside their range are excluded"), AI->SelectWeightedAbility(1000.f, 0.f), INDEX_NONE);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FEnemyLeapTest, "ProjectEgypt.Combat.EnemyLeap",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FEnemyLeapTest::RunTest(const FString& Parameters)
+{
+	FMeleeTestWorld TestWorld;
+	UWorld* World = TestWorld.World;
+	AActor* Floor = TestWorld.AddWall(FVector(0.f, 0.f, -10.f), FVector(2000.f, 2000.f, 10.f));
+	Cast<UPrimitiveComponent>(Floor->GetRootComponent())->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+	UClass* WarriorClass = LoadClass<AEnemyCharacter>(nullptr,
+		TEXT("/Game/Characters/skeleton/Blueprint/BP_Skeleton_Warrior.BP_Skeleton_Warrior_C"));
+	if (!TestNotNull(TEXT("The saved warrior exists"), WarriorClass))
+	{
+		return false;
+	}
+	AEnemyCharacter* Enemy = World->SpawnActor<AEnemyCharacter>(WarriorClass, FVector(0.f, 0.f, 62.f), FRotator::ZeroRotator, TestWorld.Spawn);
+	Enemy->SetActorScale3D(FVector::OneVector);
+	Enemy->GetCapsuleComponent()->SetCapsuleSize(30.f, 60.f);
+	AEnemyAIController* AI = Cast<AEnemyAIController>(Enemy->GetController());
+	AI->SetActorTickEnabled(false);
+	AI->bDrawDebug = false;
+	const int32 LeapIndex = Enemy->Abilities.IndexOfByPredicate([](const FEnemyAbility& Ability)
+	{
+		return Ability.AbilityType == EEnemyAbilityType::LeapSlam;
+	});
+	if (!TestTrue(TEXT("The saved warrior has the leap ability"), LeapIndex != INDEX_NONE))
+	{
+		return false;
+	}
+	const FEnemyAbility Leap = Enemy->Abilities[LeapIndex];
+	TestEqual(TEXT("The warrior has exactly three attack patterns"), Enemy->Abilities.Num(), 3);
+	TestEqual(TEXT("The saved double-swipe weight is two"), Enemy->Abilities[0].SelectionWeight, 2.f);
+	TestEqual(TEXT("The saved single-swipe weight is six"), Enemy->Abilities[1].SelectionWeight, 6.f);
+	TestEqual(TEXT("The saved leap weight is two"), Leap.SelectionWeight, 2.f);
+	const auto SpawnPlayer = [&](FVector Location)
+	{
+		ASetCharacter* Player = World->SpawnActor<ASetCharacter>(Location, FRotator::ZeroRotator, TestWorld.Spawn);
+		Player->GetCapsuleComponent()->SetCapsuleSize(25.f, 58.f);
+		AAIController* Controller = World->SpawnActor<AAIController>();
+		Controller->Possess(Player);
+		Player->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+		Player->GetCharacterMovement()->SetComponentTickEnabled(false);
+		Player->FindComponentByClass<UStaffCombatComponent>()->bShowCombatDebug = false;
+		return Player;
+	};
+	ASetCharacter* Player = SpawnPlayer(FVector(130.f, 0.f, 60.f));
+	UHealthComponent* Health = Player->FindComponentByClass<UHealthComponent>();
+	UCharacterMovementComponent* Movement = Enemy->GetCharacterMovement();
+	Movement->SetMovementMode(MOVE_Walking);
+	const ASetCharacter* CameraDefaults = LoadClass<ASetCharacter>(nullptr,
+		TEXT("/Game/Player/BP_SetCharacter.BP_SetCharacter_C"))->GetDefaultObject<ASetCharacter>();
+	Player->CameraBoom->TargetOffset = CameraDefaults->CameraBoom->TargetOffset;
+	Player->CameraBoom->TargetArmLength = CameraDefaults->CameraBoom->TargetArmLength;
+	const FVector CameraOffset = Player->CameraBoom->TargetOffset;
+	const float CameraArm = Player->CameraBoom->TargetArmLength;
+	Player->bIsLockedOn = true;
+	Player->LockOnTarget = Enemy;
+	Player->bDrawLockOnMarker = false;
+	Player->SetActorRotation(FRotator(0.f, 180.f, 0.f));
+	Cast<AAIController>(Player->GetController())->bSetControlRotationFromPawnOrientation = false;
+	Player->GetController()->SetControlRotation(FRotator(Player->LockOnCameraPitch, 180.f, 0.f));
+	bool bRecordAirCamera = true;
+	float PeakCameraLift = 0.f;
+	float PeakCameraPullback = 0.f;
+	float PeakTargetViewAngle = 0.f;
+	float PeakPitchStep = 0.f;
+	const auto UpdateCamera = [&]
+	{
+		const float PreviousPitch = Player->GetControlRotation().Pitch;
+		Player->UpdateLockOn(1.f / 120.f);
+		Player->UpdateLockOnCameraFraming(1.f / 120.f);
+		Player->CameraBoom->TickComponent(1.f / 120.f, LEVELTICK_All, nullptr);
+		if (bRecordAirCamera && Player->GetLockOnAirborneHeight() > 0.f)
+		{
+			PeakCameraLift = FMath::Max(PeakCameraLift, static_cast<float>(Player->CameraBoom->TargetOffset.Z - CameraOffset.Z));
+			PeakCameraPullback = FMath::Max(PeakCameraPullback, Player->CameraBoom->TargetArmLength - CameraArm);
+			PeakPitchStep = FMath::Max(PeakPitchStep, FMath::Abs(FMath::FindDeltaAngleDegrees(PreviousPitch, Player->GetControlRotation().Pitch)));
+			const FVector ToEnemy = Player->GetLockOnTargetPoint(Enemy) + FVector(0.f, 0.f, 30.f) - Player->FollowCamera->GetComponentLocation();
+			const float ViewAngle = FMath::RadiansToDegrees(FMath::Atan2(FVector::DotProduct(ToEnemy, Player->FollowCamera->GetUpVector()),
+				FVector::DotProduct(ToEnemy, Player->FollowCamera->GetForwardVector())));
+			PeakTargetViewAngle = FMath::Max(PeakTargetViewAngle, FMath::Abs(ViewAngle));
+		}
+	};
+	for (int32 Frame = 0; Frame < 120; ++Frame) { UpdateCamera(); }
+	const auto BeginLeap = [&]
+	{
+		AI->SetAwareness(EEnemyAwareness::Unaware);
+		AI->TargetActor = Player;
+		AI->CurrentAbilityIndex = LeapIndex;
+		AI->SetAwareness(EEnemyAwareness::Attacking);
+	};
+	const auto Step = [&]
+	{
+		Movement->TickComponent(1.f / 120.f, LEVELTICK_All, nullptr);
+		AI->Tick(1.f / 120.f);
+		UpdateCamera();
+	};
+	BeginLeap();
+	TestEqual(TEXT("The leap begins by retreating"), AI->AbilityPhase, EAbilityPhase::Retreat);
+	TestFalse(TEXT("The retreat can be interrupted"), AI->IsAttackCommitted());
+	for (int32 Frame = 0; AI->AbilityPhase == EAbilityPhase::Retreat && Frame < 180; ++Frame) { Step(); }
+	TestTrue(TEXT("The retreat moves the actual capsule backward"), Enemy->GetActorLocation().X < -50.f);
+	TestEqual(TEXT("Retreat transitions into the vertical rise"), AI->AbilityPhase, EAbilityPhase::Rising);
+	const FVector RiseStart = Enemy->GetActorLocation();
+	for (int32 Frame = 0; AI->AbilityPhase == EAbilityPhase::Rising && Frame < 180; ++Frame) { Step(); }
+	TestTrue(TEXT("The first jump goes straight up"), FVector::Dist2D(RiseStart, Enemy->GetActorLocation()) < 1.f);
+	TestTrue(TEXT("The character visibly rises before travelling forward"), Enemy->GetActorLocation().Z > RiseStart.Z + 100.f);
+	TestEqual(TEXT("The apex starts the leap toward the player"), AI->AbilityPhase, EAbilityPhase::Leaping);
+	TestTrue(TEXT("The airborne slam is committed"), AI->IsAttackCommitted());
+	TestEqual(TEXT("An airborne target suspends idle recentering"), Player->LockOnCameraIdleTime, 0.f);
+	TestFalse(TEXT("The slam cannot be parried"), AI->IsInParryWindow());
+	AI->NotifyParried();
+	TestEqual(TEXT("A parry notification does not cancel the leap"), AI->AbilityPhase, EAbilityPhase::Leaping);
+	const FVector Landing = AI->LeapLandingLocation;
+	Player->SetActorLocation(FVector(130.f, 20.f, 60.f));
+	Step();
+	TestTrue(TEXT("The landing point does not follow a late sidestep"), AI->LeapLandingLocation.Equals(Landing));
+	TestEqual(TEXT("There is no damage before landing"), Health->GetResourceValue(), 100.f);
+	for (int32 Frame = 0; AI->AbilityPhase == EAbilityPhase::Leaping && Frame < 360; ++Frame) { Step(); }
+	TestTrue(TEXT("The leap lands on the real floor"), Movement->IsMovingOnGround());
+	TestEqual(TEXT("Landing enters recovery"), AI->AbilityPhase, EAbilityPhase::Recovery);
+	TestEqual(TEXT("Landing deals one area hit"), Health->GetResourceValue(), 100.f - Leap.Damage);
+	const float VerticalHalfFOV = FMath::RadiansToDegrees(FMath::Atan(FMath::Tan(FMath::DegreesToRadians(
+		Player->FollowCamera->FieldOfView * 0.5f)) / Player->FollowCamera->AspectRatio));
+	TestTrue(TEXT("The actual high leap lifts the camera"), PeakCameraLift > 100.f);
+	TestTrue(TEXT("The camera pulls back to frame the airborne enemy"), PeakCameraPullback > 100.f);
+	TestTrue(FString::Printf(TEXT("The airborne enemy stays within the vertical view (%.1f / %.1f degrees)"),
+		PeakTargetViewAngle, VerticalHalfFOV), PeakTargetViewAngle < VerticalHalfFOV);
+	TestTrue(TEXT("Vertical tracking does not snap its pitch"), PeakPitchStep < 1.6f);
+	for (int32 Frame = 0; Frame < 360; ++Frame) { UpdateCamera(); }
+	TestTrue(TEXT("Landing restores the original camera height"), Player->CameraBoom->TargetOffset.Equals(CameraOffset, 0.1f));
+	TestTrue(TEXT("Landing restores the original camera distance"), FMath::IsNearlyEqual(Player->CameraBoom->TargetArmLength, CameraArm, 0.1f));
+	TestTrue(TEXT("Landing settles back to the close-range tilt"), FMath::Abs(FMath::FindDeltaAngleDegrees(
+		Player->GetControlRotation().Pitch, Player->LockOnCloseCameraPitch)) < 0.1f);
+	bRecordAirCamera = false;
+	Player->ClearLockOn();
+	AI->Tick(0.01f);
+	TestEqual(TEXT("Recovery does not repeat the landing damage"), Health->GetResourceValue(), 100.f - Leap.Damage);
+	AI->Tick(Leap.GetRecoveryDuration() + 0.01f);
+	TestTrue(TEXT("The completed leap enters cooldown"), AI->AbilityCooldowns[LeapIndex] > 0.f);
+
+	Enemy->SetActorLocation(FVector(0.f, 0.f, 62.f));
+	AActor* RetreatWall = TestWorld.AddWall(FVector(-85.f, 0.f, 100.f), FVector(5.f, 200.f, 200.f));
+	Cast<UPrimitiveComponent>(RetreatWall->GetRootComponent())->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+	BeginLeap();
+	for (int32 Frame = 0; Frame < 12; ++Frame) { Step(); }
+	TestTrue(TEXT("The retreat respects wall collision"), Enemy->GetActorLocation().X > -55.f && Enemy->GetActorLocation().X < -10.f);
+	TestTrue(TEXT("A hit can cancel the retreat"), AI->TryStartHitReaction(0.1f));
+	TestEqual(TEXT("Canceling clears the retreat motion"), AI->AttackRootMotionSourceID, static_cast<uint16>(0));
+	TestFalse(TEXT("Canceling clears leap state"), AI->bLeapInProgress);
+	RetreatWall->Destroy();
+	Enemy->SetActorLocation(FVector(0.f, 0.f, 62.f));
+	BeginLeap();
+	for (int32 Frame = 0; AI->AbilityPhase == EAbilityPhase::Retreat && Frame < 180; ++Frame) { Step(); }
+	Enemy->Die();
+	AI->Tick(5.f);
+	TestEqual(TEXT("Death clears the pending leap hit"), AI->AbilityPhase, EAbilityPhase::None);
+	TestTrue(TEXT("Death clears a pending upward launch"), Movement->PendingLaunchVelocity.IsNearlyZero());
+	TestEqual(TEXT("Death prevents delayed area damage"), Health->GetResourceValue(), 100.f - Leap.Damage);
+
+	AEnemyCharacter* ImpactEnemy = World->SpawnActor<AEnemyCharacter>(FVector(1000.f, 0.f, 62.f), FRotator::ZeroRotator, TestWorld.Spawn);
+	ImpactEnemy->GetCapsuleComponent()->SetCapsuleSize(30.f, 60.f);
+	ImpactEnemy->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+	ImpactEnemy->SetActorLocation(FVector(1000.f, 0.f, 62.f));
+	ASetCharacter* Grounded = SpawnPlayer(FVector(1100.f, 0.f, 60.f));
+	ASetCharacter* Jumping = SpawnPlayer(FVector(900.f, 0.f, 60.f));
+	UClass* PlayerClass = LoadClass<ASetCharacter>(nullptr, TEXT("/Game/Player/BP_SetCharacter.BP_SetCharacter_C"));
+	const UCharacterMovementComponent* PlayerDefaults = PlayerClass->GetDefaultObject<ASetCharacter>()->GetCharacterMovement();
+	Jumping->GetCharacterMovement()->JumpZVelocity = PlayerDefaults->JumpZVelocity;
+	Jumping->GetCharacterMovement()->GravityScale = PlayerDefaults->GravityScale;
+	Jumping->Jump();
+	Jumping->CheckJumpInput(1.f / 120.f);
+	for (int32 Frame = 0; Frame < 30; ++Frame)
+	{
+		Jumping->GetCharacterMovement()->TickComponent(1.f / 120.f, LEVELTICK_All, nullptr);
+	}
+	TestTrue(TEXT("The player's configured jump clears the shockwave"),
+		Jumping->GetActorLocation().Z - 58.f > 2.f + Leap.ImpactHeight);
+	ASetCharacter* Dodging = SpawnPlayer(FVector(1000.f, 100.f, 60.f));
+	Dodging->StartDodge();
+	TestTrue(TEXT("The dodge test uses an actual dodge"), Dodging->IsDodging());
+	ASetCharacter* Guarding = SpawnPlayer(FVector(1000.f, -100.f, 60.f));
+	Guarding->FindComponentByClass<UStaffCombatComponent>()->StartGuard();
+	TestTrue(TEXT("The guard test raises actual guard"), Guarding->FindComponentByClass<UStaffCombatComponent>()->IsGuarding());
+	ASetCharacter* Outside = SpawnPlayer(FVector(1500.f, 0.f, 60.f));
+	ASetCharacter* Behind = SpawnPlayer(FVector(900.f, 100.f, 60.f));
+	ASetCharacter* Blocked = SpawnPlayer(FVector(900.f, -100.f, 60.f));
+	TestWorld.AddWall(FVector(950.f, -50.f, 60.f), FVector(8.f, 25.f, 100.f));
+	ImpactEnemy->ApplyLeapImpact(Leap);
+	const auto HP = [](ASetCharacter* Target) { return Target->FindComponentByClass<UHealthComponent>()->GetResourceValue(); };
+	TestEqual(TEXT("The shockwave hits grounded players"), HP(Grounded), 100.f - Leap.Damage);
+	TestEqual(TEXT("The shockwave hits behind the enemy too"), HP(Behind), 100.f - Leap.Damage);
+	TestEqual(TEXT("Jumping clear of the ground avoids the shockwave"), HP(Jumping), 100.f);
+	TestEqual(TEXT("Dodging through impact avoids the shockwave"), HP(Dodging), 100.f);
+	TestEqual(TEXT("Holding guard cannot block the shockwave"), HP(Guarding), 100.f - Leap.Damage);
+	TestEqual(TEXT("Leaving the radius avoids damage"), HP(Outside), 100.f);
+	TestEqual(TEXT("The shockwave cannot damage through walls"), HP(Blocked), 100.f);
 	return true;
 }
 

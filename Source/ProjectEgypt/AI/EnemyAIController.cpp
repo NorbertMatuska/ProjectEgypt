@@ -8,6 +8,7 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/RootMotionSource.h"
+#include "Components/CapsuleComponent.h"
 #include "DrawDebugHelpers.h"
 
 AEnemyAIController::AEnemyAIController()
@@ -80,6 +81,11 @@ void AEnemyAIController::HandleTargetPerceptionUpdated(AActor* Actor, FAIStimulu
 		TargetActor = Actor;
 		LastKnownTargetLocation = Stimulus.StimulusLocation;
 		TimeSinceLostSight = 0.f;
+		if (Awareness == EEnemyAwareness::Attacking && GetCurrentAbility() &&
+			GetCurrentAbility()->AbilityType == EEnemyAbilityType::LeapSlam)
+		{
+			return;
+		}
 		if (Awareness == EEnemyAwareness::Staggered)
 		{
 			AwarenessAfterHitReaction = EEnemyAwareness::Alerted;
@@ -93,6 +99,11 @@ void AEnemyAIController::HandleTargetPerceptionUpdated(AActor* Actor, FAIStimulu
 	{
 		// player that was tracked left view. StimulusLocation is where they were last seen, start searching there
 		LastKnownTargetLocation = Stimulus.StimulusLocation;
+		if (Awareness == EEnemyAwareness::Attacking && GetCurrentAbility() &&
+			GetCurrentAbility()->AbilityType == EEnemyAbilityType::LeapSlam)
+		{
+			return;
+		}
 		if (Awareness == EEnemyAwareness::Staggered)
 		{
 			AwarenessAfterHitReaction = EEnemyAwareness::Searching;
@@ -175,6 +186,11 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 			if (!Ability)
 			{
 				SetAwareness(EEnemyAwareness::Alerted);
+				break;
+			}
+			if (Ability->AbilityType == EEnemyAbilityType::LeapSlam && AbilityPhase != EAbilityPhase::Recovery)
+			{
+				TickLeapAttack(DeltaSeconds, *Ability);
 				break;
 			}
 			UpdateAttackMovement(DeltaSeconds, *Ability);
@@ -477,21 +493,47 @@ void AEnemyAIController::MoveToCurrentPatrolPoint()
 
 int32 AEnemyAIController::FindUsableAbility(float DistanceToTarget) const
 {
+	return SelectWeightedAbility(DistanceToTarget, FMath::FRand());
+}
+
+int32 AEnemyAIController::SelectWeightedAbility(float DistanceToTarget, float SelectionFraction) const
+{
 	const AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn());
-	if (Enemy)
+	if (!Enemy || !FMath::IsFinite(DistanceToTarget))
 	{
-		for (int32 i = 0; i < Enemy->GetAbilities().Num(); i++)
+		return INDEX_NONE;
+	}
+	const auto CanUse = [&](int32 Index)
+	{
+		const FEnemyAbility& Ability = Enemy->GetAbilities()[Index];
+		return DistanceToTarget >= Ability.MinRange && DistanceToTarget <= Ability.MaxRange &&
+			AbilityCooldowns.IsValidIndex(Index) && AbilityCooldowns[Index] <= 0.f &&
+			FMath::IsFinite(Ability.SelectionWeight) && Ability.SelectionWeight > 0.f &&
+			(Ability.AbilityType != EEnemyAbilityType::LeapSlam || Enemy->GetCharacterMovement()->IsMovingOnGround());
+	};
+	double TotalWeight = 0.0;
+	for (int32 Index = 0; Index < Enemy->GetAbilities().Num(); ++Index)
+	{
+		if (CanUse(Index))
 		{
-			if ((DistanceToTarget >= Enemy->GetAbilities()[i].MinRange) 
-				&& (DistanceToTarget <= Enemy->GetAbilities()[i].MaxRange) 
-				&& (AbilityCooldowns.IsValidIndex(i))
-				&& (AbilityCooldowns[i] <= 0.f))
+			TotalWeight += Enemy->GetAbilities()[Index].SelectionWeight;
+		}
+	}
+	double Roll = FMath::Clamp(SelectionFraction, 0.f, 1.f) * TotalWeight;
+	int32 LastUsable = INDEX_NONE;
+	for (int32 Index = 0; Index < Enemy->GetAbilities().Num(); ++Index)
+	{
+		if (CanUse(Index))
+		{
+			LastUsable = Index;
+			Roll -= Enemy->GetAbilities()[Index].SelectionWeight;
+			if (Roll < 0.0)
 			{
-				return i;
+				return Index;
 			}
 		}
 	}
-	return INDEX_NONE;
+	return LastUsable;
 }
 
 const FEnemyAbility* AEnemyAIController::GetCurrentAbility() const
@@ -515,7 +557,8 @@ const FEnemyAbility* AEnemyAIController::GetAbilityDefinition() const
 bool AEnemyAIController::HasFollowUpStrike() const
 {
 	const FEnemyAbility* Definition = GetAbilityDefinition();
-	return Definition && CurrentStrikeIndex + 1 < FMath::Clamp(Definition->StrikeCount, 1, 8);
+	return Definition && Definition->AbilityType == EEnemyAbilityType::Melee &&
+		CurrentStrikeIndex + 1 < FMath::Clamp(Definition->StrikeCount, 1, 8);
 }
 
 bool AEnemyAIController::IsComboContinuing() const
@@ -539,6 +582,11 @@ void AEnemyAIController::BeginAbilityStrike()
 		SetAwareness(EEnemyAwareness::Unaware);
 		return;
 	}
+	if (Definition->AbilityType == EEnemyAbilityType::LeapSlam)
+	{
+		BeginLeapAttack(*Definition);
+		return;
+	}
 	if (CurrentStrikeIndex > 0)
 	{
 		FollowUpAbility = *Definition;
@@ -551,6 +599,166 @@ void AEnemyAIController::BeginAbilityStrike()
 	bWasParried = false;
 	Enemy->OnAbilityStarted(*Strike);
 	StartAttackMovement(*Strike);
+}
+
+void AEnemyAIController::BeginLeapAttack(const FEnemyAbility& Ability)
+{
+	StopAttackMovement();
+	AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn());
+	if (!Enemy || !Enemy->GetCharacterMovement()->IsMovingOnGround())
+	{
+		FinishLeapAttack(Ability, false);
+		return;
+	}
+	Enemy->SetAttackMirrored(false);
+	bWasParried = false;
+	AbilityPhase = EAbilityPhase::Retreat;
+	PhaseTimeRemaining = FMath::Max(0.05f, Ability.RetreatDuration);
+	bLeapInProgress = true;
+	Enemy->OnAbilityStarted(Ability);
+	FVector Away = (Enemy->GetActorLocation() - TargetActor->GetActorLocation()).GetSafeNormal2D();
+	if (Away.IsNearlyZero())
+	{
+		Away = -Enemy->GetActorForwardVector();
+	}
+	TSharedPtr<FRootMotionSource_ConstantForce> Motion = MakeShared<FRootMotionSource_ConstantForce>();
+	Motion->InstanceName = TEXT("EnemyLeapRetreat");
+	Motion->Priority = 100;
+	Motion->AccumulateMode = ERootMotionAccumulateMode::Override;
+	Motion->Duration = PhaseTimeRemaining + 0.1f;
+	Motion->Force = Away * FMath::Max(0.f, Ability.RetreatDistance) / PhaseTimeRemaining;
+	Motion->Settings.SetFlag(ERootMotionSourceSettingsFlags::IgnoreZAccumulate);
+	Motion->FinishVelocityParams.Mode = ERootMotionFinishVelocityMode::ClampVelocity;
+	Motion->FinishVelocityParams.ClampVelocity = 0.f;
+	AttackRootMotionSourceID = Enemy->GetCharacterMovement()->ApplyRootMotionSource(Motion);
+}
+
+void AEnemyAIController::BeginLeapRise(const FEnemyAbility& Ability)
+{
+	StopAttackMovement();
+	ACharacter* Enemy = GetCharacter();
+	const float Gravity = FMath::Abs(Enemy->GetCharacterMovement()->GetGravityZ());
+	if (Gravity < 1.f || !Enemy->GetCharacterMovement()->IsMovingOnGround())
+	{
+		FinishLeapAttack(Ability, false);
+		return;
+	}
+	const float Speed = FMath::Sqrt(2.f * Gravity * FMath::Max(1.f, Ability.LeapHeight));
+	AbilityPhase = EAbilityPhase::Rising;
+	PhaseTimeRemaining = Speed / Gravity;
+	bLeapInProgress = true;
+	// stop the retreat before launching straight up; unreal's up axis is z
+	Enemy->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+	Enemy->LaunchCharacter(FVector(0.f, 0.f, Speed), true, true);
+}
+
+void AEnemyAIController::BeginLeapTravel(const FEnemyAbility& Ability)
+{
+	ACharacter* Enemy = GetCharacter();
+	AActor* Target = TargetActor.Get();
+	if (!Enemy || !Target)
+	{
+		FinishLeapAttack(Ability, false);
+		return;
+	}
+	const FVector Start = Enemy->GetActorLocation();
+	FVector Goal = Target->GetActorLocation();
+	const FVector Direction = (Goal - Start).GetSafeNormal2D();
+	float Spacing = Enemy->GetCapsuleComponent()->GetScaledCapsuleRadius() + 12.f;
+	if (const ACharacter* TargetCharacter = Cast<ACharacter>(Target))
+	{
+		Spacing += TargetCharacter->GetCapsuleComponent()->GetScaledCapsuleRadius();
+	}
+	Goal -= Direction * FMath::Min(Spacing, FVector::Dist2D(Start, Goal));
+	const FVector Offset = (Goal - Start).GetClampedToMaxSize2D(FMath::Max(1.f, Ability.MaxLeapDistance));
+	Goal.X = Start.X + Offset.X;
+	Goal.Y = Start.Y + Offset.Y;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(EnemyLeapLanding), false, Enemy);
+	Params.AddIgnoredActor(Target);
+	FHitResult Floor;
+	if (!GetWorld()->LineTraceSingleByChannel(Floor, Goal + FVector(0.f, 0.f, 300.f),
+		Goal - FVector(0.f, 0.f, 1500.f), ECC_Visibility, Params) ||
+		!Enemy->GetCharacterMovement()->IsWalkable(Floor))
+	{
+		FinishLeapAttack(Ability, false);
+		return;
+	}
+	// commit at takeoff so a late dodge can escape the landing point
+	LeapLandingLocation = Floor.ImpactPoint;
+	Goal = LeapLandingLocation + FVector(0.f, 0.f, Enemy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.f);
+	const float TravelTime = FMath::Max(0.1f, Ability.LeapTravelTime);
+	FVector Velocity = (Goal - Start) / TravelTime;
+	Velocity.Z -= 0.5f * Enemy->GetCharacterMovement()->GetGravityZ() * TravelTime;
+	ClearFocus(EAIFocusPriority::Gameplay);
+	SetControlRotation(FRotator(0.f, Direction.Rotation().Yaw, 0.f));
+	AbilityPhase = EAbilityPhase::Leaping;
+	PhaseTimeRemaining = TravelTime + 2.f;
+	Enemy->LaunchCharacter(Velocity, true, true);
+	Enemy->PlayAnimMontage(Ability.Montage, Ability.GetPlayRate());
+}
+
+void AEnemyAIController::TickLeapAttack(float DeltaSeconds, const FEnemyAbility& Ability)
+{
+	ACharacter* Enemy = GetCharacter();
+	if (!Enemy || !TargetActor.IsValid())
+	{
+		SetAwareness(EEnemyAwareness::Unaware);
+		return;
+	}
+	PhaseTimeRemaining -= FMath::Max(0.f, DeltaSeconds);
+	switch (AbilityPhase)
+	{
+	case EAbilityPhase::Retreat:
+		if (PhaseTimeRemaining <= 0.f)
+		{
+			BeginLeapRise(Ability);
+		}
+		break;
+	case EAbilityPhase::Rising:
+		if (Enemy->GetCharacterMovement()->IsMovingOnGround())
+		{
+			FinishLeapAttack(Ability, false);
+		}
+		else if (PhaseTimeRemaining <= 0.f)
+		{
+			BeginLeapTravel(Ability);
+		}
+		break;
+	case EAbilityPhase::Leaping:
+#if ENABLE_DRAW_DEBUG
+		if (bDrawDebug)
+		{
+			DrawDebugCircle(GetWorld(), LeapLandingLocation + FVector(0.f, 0.f, 3.f), Ability.ImpactRadius,
+				48, FColor::Orange, false, -1.f, 0, 2.f, FVector::ForwardVector, FVector::RightVector, false);
+		}
+#endif
+		if (Enemy->GetCharacterMovement()->IsMovingOnGround())
+		{
+			FinishLeapAttack(Ability, true);
+		}
+		else if (PhaseTimeRemaining <= 0.f)
+		{
+			FinishLeapAttack(Ability, false);
+		}
+		break;
+	default:
+		FinishLeapAttack(Ability, false);
+		break;
+	}
+}
+
+void AEnemyAIController::FinishLeapAttack(const FEnemyAbility& Ability, bool bApplyImpact)
+{
+	StopAttackMovement();
+	AbilityPhase = EAbilityPhase::Recovery;
+	PhaseTimeRemaining = Ability.GetRecoveryDuration();
+	if (bApplyImpact)
+	{
+		if (AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn()))
+		{
+			Enemy->OnAbilityHit(Ability);
+		}
+	}
 }
 
 FAIMoveRequest AEnemyAIController::BuildChaseMoveRequest(AActor* Target) const
@@ -661,6 +869,15 @@ void AEnemyAIController::UpdateAttackMovement(float DeltaSeconds, const FEnemyAb
 
 void AEnemyAIController::StopAttackMovement()
 {
+	if (bLeapInProgress)
+	{
+		if (ACharacter* Enemy = GetCharacter())
+		{
+			Enemy->GetCharacterMovement()->StopMovementImmediately();
+			Enemy->GetCharacterMovement()->ClearAccumulatedForces();
+		}
+		bLeapInProgress = false;
+	}
 	if (AttackRootMotionSourceID != 0)
 	{
 		if (ACharacter* ControlledCharacter = Cast<ACharacter>(GetPawn()))
@@ -680,6 +897,10 @@ bool AEnemyAIController::IsAttackCommitted() const
 	}
 	if (const FEnemyAbility* Ability = GetCurrentAbility())
 	{
+		if (Ability->AbilityType == EEnemyAbilityType::LeapSlam)
+		{
+			return AbilityPhase == EAbilityPhase::Rising || AbilityPhase == EAbilityPhase::Leaping;
+		}
 		const float Protection = FMath::Max(0.f, Ability->UninterruptibleTimeBeforeImpact);
 		if (AbilityPhase == EAbilityPhase::Windup)
 		{
@@ -757,7 +978,8 @@ void AEnemyAIController::StopForDeath()
 }
 
 bool AEnemyAIController::IsInParryWindow() const{
-	return (Awareness == EEnemyAwareness::Attacking && AbilityPhase == EAbilityPhase::Active);
+	return Awareness == EEnemyAwareness::Attacking && AbilityPhase == EAbilityPhase::Active &&
+		GetCurrentAbility() && GetCurrentAbility()->AbilityType == EEnemyAbilityType::Melee;
 }
 
 void AEnemyAIController::NotifyParried() {
