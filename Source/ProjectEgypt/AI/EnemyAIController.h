@@ -28,7 +28,10 @@ enum class EAbilityPhase : uint8
 	None,
 	Windup,
 	Active,
-	Recovery
+	Recovery,
+	Retreat,
+	Rising,
+	Leaping
 };
 
 // fired whenever the awareness state changes
@@ -171,7 +174,7 @@ protected:
 	// walks to the current patrol point, stands still if there are none or it's invalid
 	void MoveToCurrentPatrolPoint();
 
-	// returns the index of the first ability on the pawn that is in range and off cooldown, INDEX_NONE if there is none
+	// chooses among abilities that are in range and off cooldown
 	int32 FindUsableAbility(float DistanceToTarget) const;
 
 	// the ability being used right now, nullptr if none (or the pawn isn't an AEnemyCharacter)
@@ -185,6 +188,16 @@ private:
 	friend class FEnemyAttackMovementTest;
 	friend class FEnemyComboTest;
 	friend class FEnemyVariantTest;
+	friend class FEnemyLeapTest;
+	friend class FEnemyAbilitySelectionTest;
+	int32 SelectWeightedAbility(float DistanceToTarget, float SelectionFraction) const;
+	void BeginLeapAttack(const FEnemyAbility& Ability);
+	void BeginLeapRise(const FEnemyAbility& Ability);
+	void BeginLeapTravel(const FEnemyAbility& Ability);
+	void TickLeapAttack(float DeltaSeconds, const FEnemyAbility& Ability);
+	void FinishLeapAttack(const FEnemyAbility& Ability, bool bApplyImpact);
+	FVector LeapLandingLocation = FVector::ZeroVector;
+	bool bLeapInProgress = false;
 	const FEnemyAbility* GetAbilityDefinition() const;
 	bool HasFollowUpStrike() const;
 	void BeginAbilityStrike();

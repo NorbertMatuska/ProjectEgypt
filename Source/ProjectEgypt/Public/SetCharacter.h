@@ -44,6 +44,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Death")
 	bool IsDead() const { return bIsDead; }
 
+	UFUNCTION(BlueprintPure, Category = "Movement|Dodge")
+	bool IsDodging() const { return bIsDodging; }
+
 	UFUNCTION(BlueprintPure, Category = "Hit Reaction")
 	bool IsHitReacting() const { return bIsHitReacting; }
 
@@ -175,7 +178,7 @@ protected:
 	float LockOnCameraPitch = -12.f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "-45.0", ClampMax = "20.0", Units = "deg"))
-	float LockOnCloseCameraPitch = -1.f;
+	float LockOnCloseCameraPitch = -24.f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "0.0", Units = "cm"))
 	float LockOnCameraTiltStartDistance = 320.f;
@@ -185,6 +188,15 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "0.1"))
 	float LockOnCameraPitchInterpSpeed = 3.5f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera|Airborne", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float LockOnAirborneCameraLiftRatio = 0.5f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera|Airborne", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float LockOnAirborneCameraPullbackRatio = 0.5f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera|Airborne", meta = (ClampMin = "0.1"))
+	float LockOnAirborneCameraInterpSpeed = 8.f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Lock On|Camera", meta = (ClampMin = "0.0", Units = "s"))
 	float LockOnCameraRecenterDelay = 1.f;
@@ -232,6 +244,7 @@ private:
 	friend class FStaffParryTest;
 	friend class FGuardInputTest;
 	friend class FPlayerHitReactionTest;
+	friend class FEnemyLeapTest;
 	friend class FLockOnCameraTest;
 	friend class FLockOnCatchUpTest;
 	friend class FLockOnMovementTest;
@@ -266,6 +279,7 @@ private:
 	bool IsValidLockOnTarget(const AActor* Target) const;
 	bool HasLockOnLineOfSight(const AActor* Target) const;
 	FVector GetLockOnTargetPoint(const AActor* Target) const;
+	float GetLockOnAirborneHeight() const;
 
 	float WalkSpeedBeforeSprint = 0.f;
 	float WalkSpeedBeforeGuard = 0.f;
@@ -286,6 +300,9 @@ private:
 	bool bTargetSwitchGestureConsumed = false;
 	bool bLockOnCameraFramingActive = false;
 	FVector SocketOffsetBeforeLockOn = FVector::ZeroVector;
+	FVector TargetOffsetBeforeLockOn = FVector::ZeroVector;
+	float ArmLengthBeforeLockOn = 0.f;
+	float LockOnAirborneCameraBlend = 0.f;
 	float CameraRelativeStrafeInput = 0.f;
 	float LockOnCameraIdleTime = 0.f;
 	TWeakObjectPtr<AActor> CameraTrackedTarget;

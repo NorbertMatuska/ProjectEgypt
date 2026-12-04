@@ -618,6 +618,18 @@ FVector ASetCharacter::GetLockOnTargetPoint(const AActor* Target) const
 	return BoundsExtent.IsNearlyZero() ? Target->GetActorLocation() : BoundsOrigin;
 }
 
+float ASetCharacter::GetLockOnAirborneHeight() const
+{
+	const ACharacter* Target = Cast<ACharacter>(LockOnTarget.Get());
+	if (!bIsLockedOn || !Target || !Target->GetCharacterMovement()->IsFalling())
+	{
+		return 0.f;
+	}
+	const float TargetFeet = Target->GetActorLocation().Z - Target->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const float PlayerFeet = GetActorLocation().Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	return FMath::Max(0.f, TargetFeet - PlayerFeet - 35.f);
+}
+
 bool ASetCharacter::HasLockOnLineOfSight(const AActor* Target) const
 {
 	FCollisionQueryParams TraceParams(SCENE_QUERY_STAT(LockOnVisibility), false, this);
@@ -802,6 +814,8 @@ void ASetCharacter::UpdateLockOnCameraFraming(float DeltaTime)
 	if (bIsLockedOn && !bLockOnCameraFramingActive)
 	{
 		SocketOffsetBeforeLockOn = CameraBoom->SocketOffset;
+		TargetOffsetBeforeLockOn = CameraBoom->TargetOffset;
+		ArmLengthBeforeLockOn = CameraBoom->TargetArmLength;
 		bLockOnCameraFramingActive = true;
 	}
 	if (!bLockOnCameraFramingActive)
@@ -813,9 +827,22 @@ void ASetCharacter::UpdateLockOnCameraFraming(float DeltaTime)
 	const float ShoulderOffset = bCanStrafe ? -CameraRelativeStrafeInput * LockOnShoulderOffset : 0.f;
 	const FVector Offset = SocketOffsetBeforeLockOn + FVector(0.f, ShoulderOffset, 0.f);
 	CameraBoom->SocketOffset = FMath::VInterpTo(CameraBoom->SocketOffset, Offset, DeltaTime, 5.f);
-	if (!bIsLockedOn && CameraBoom->SocketOffset.Equals(SocketOffsetBeforeLockOn, 0.01f))
+	// make room above the player while a locked enemy is in the air
+	const float AirHeight = GetLockOnAirborneHeight();
+	const float Alpha = 1.f - FMath::Exp(-FMath::Max(0.1f, LockOnAirborneCameraInterpSpeed) * FMath::Max(0.f, DeltaTime));
+	LockOnAirborneCameraBlend = FMath::Lerp(LockOnAirborneCameraBlend, FMath::Clamp(AirHeight / 120.f, 0.f, 1.f), Alpha);
+	const float Lift = FMath::Clamp(AirHeight * LockOnAirborneCameraLiftRatio, 0.f, 400.f);
+	const float Pullback = FMath::Clamp(AirHeight * LockOnAirborneCameraPullbackRatio, 0.f, 350.f);
+	CameraBoom->TargetOffset = FMath::Lerp(CameraBoom->TargetOffset, TargetOffsetBeforeLockOn + FVector(0.f, 0.f, Lift), Alpha);
+	CameraBoom->TargetArmLength = FMath::Lerp(CameraBoom->TargetArmLength, ArmLengthBeforeLockOn + Pullback, Alpha);
+	if (!bIsLockedOn && CameraBoom->SocketOffset.Equals(SocketOffsetBeforeLockOn, 0.01f) &&
+		CameraBoom->TargetOffset.Equals(TargetOffsetBeforeLockOn, 0.01f) &&
+		FMath::IsNearlyEqual(CameraBoom->TargetArmLength, ArmLengthBeforeLockOn, 0.01f))
 	{
 		CameraBoom->SocketOffset = SocketOffsetBeforeLockOn;
+		CameraBoom->TargetOffset = TargetOffsetBeforeLockOn;
+		CameraBoom->TargetArmLength = ArmLengthBeforeLockOn;
+		LockOnAirborneCameraBlend = 0.f;
 		bLockOnCameraFramingActive = false;
 	}
 }
@@ -889,7 +916,8 @@ void ASetCharacter::UpdateLockOn(float DeltaTime)
 
 	// wait for both sides to settle before recentering
 	const bool bStationary = DesiredMovementDirection.IsNearlyZero() && GetVelocity().IsNearlyZero(5.f) &&
-		!bIsDodging && !bIsHitReacting && !bIsDead && !bTargetMovingAcrossView && LockOnCameraCatchUpBlend < 0.05f;
+		!bIsDodging && !bIsHitReacting && !bIsDead && !bTargetMovingAcrossView && LockOnCameraCatchUpBlend < 0.05f &&
+		GetLockOnAirborneHeight() <= 0.f && LockOnAirborneCameraBlend < 0.05f;
 	LockOnCameraIdleTime = bStationary ? LockOnCameraIdleTime + SafeDeltaTime : 0.f;
 	const bool bRecenter = bStationary && LockOnCameraIdleTime >= FMath::Max(0.f, LockOnCameraRecenterDelay);
 	const FVector ToTarget = TargetPoint - GetActorLocation();
@@ -900,15 +928,29 @@ void ASetCharacter::UpdateLockOn(float DeltaTime)
 	}
 
 	FRotator DesiredView = Controller->GetControlRotation();
-	// ease into a small upward tilt as the fight gets closer
+	// ease toward the close-range camera angle
 	const float CloseDistance = FMath::Max(0.f, LockOnCameraTiltCloseDistance);
 	const float TiltRange = FMath::Max(1.f, LockOnCameraTiltStartDistance - CloseDistance);
 	const float Proximity = FMath::Clamp(1.f - (ToTarget.Size2D() - CloseDistance) / TiltRange, 0.f, 1.f);
 	const float TiltBlend = Proximity * Proximity * (3.f - 2.f * Proximity);
-	const float TargetPitch = FMath::Clamp(FMath::Lerp(LockOnCameraPitch, LockOnCloseCameraPitch, TiltBlend), -45.f, 20.f);
-	const float PitchAlpha = 1.f - FMath::Exp(-FMath::Max(0.1f, LockOnCameraPitchInterpSpeed) * FMath::Max(0.f, DeltaTime));
-	DesiredView.Pitch = Controller->GetControlRotation().Pitch + FMath::FindDeltaAngleDegrees(
-		Controller->GetControlRotation().Pitch, TargetPitch) * PitchAlpha;
+	float TargetPitch = FMath::Clamp(FMath::Lerp(LockOnCameraPitch, LockOnCloseCameraPitch, TiltBlend), -45.f, 20.f);
+	if (LockOnAirborneCameraBlend > 0.001f)
+	{
+		const FVector PlayerFocus = GetActorLocation() + TargetOffsetBeforeLockOn;
+		const float PlayerViewPitch = (PlayerFocus - CameraLocation).Rotation().Pitch;
+		const float EnemyViewPitch = CameraToTarget.Rotation().Pitch;
+		const float AirPitch = FMath::Lerp(PlayerViewPitch, EnemyViewPitch, 0.6f);
+		TargetPitch = FMath::Lerp(TargetPitch, FMath::Clamp(AirPitch, -45.f, 55.f), LockOnAirborneCameraBlend);
+	}
+	const float PitchSpeed = FMath::Lerp(LockOnCameraPitchInterpSpeed,
+		FMath::Max(LockOnCameraPitchInterpSpeed, LockOnAirborneCameraInterpSpeed), LockOnAirborneCameraBlend);
+	const float PitchAlpha = 1.f - FMath::Exp(-FMath::Max(0.1f, PitchSpeed) * SafeDeltaTime);
+	float PitchStep = FMath::FindDeltaAngleDegrees(Controller->GetControlRotation().Pitch, TargetPitch) * PitchAlpha;
+	if (LockOnAirborneCameraBlend > 0.01f)
+	{
+		PitchStep = FMath::Clamp(PitchStep, -90.f * SafeDeltaTime, 90.f * SafeDeltaTime);
+	}
+	DesiredView.Pitch = Controller->GetControlRotation().Pitch + PitchStep;
 	const FVector CombatFocus = (GetActorLocation() + CameraBoom->TargetOffset + TargetPoint) * 0.5;
 	const FVector CameraToFocus = CombatFocus - CameraLocation;
 	if (bRecenter)

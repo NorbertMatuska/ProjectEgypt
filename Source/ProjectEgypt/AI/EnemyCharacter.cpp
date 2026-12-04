@@ -15,6 +15,7 @@
 #include "SetCharacter.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
+#include "EngineUtils.h"
 
 
 namespace
@@ -69,6 +70,9 @@ void AEnemyCharacter::BeginPlay()
 {
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 	GetMesh()->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	// the overhead display must not block weapon traces
+	OverheadWidget->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	OverheadWidget->SetCanEverAffectNavigation(false);
 	HealthComponent->OnResourceDepleted.AddUniqueDynamic(this, &AEnemyCharacter::Die);
 	Super::BeginPlay();
 
@@ -158,11 +162,21 @@ void AEnemyCharacter::OnAbilityStarted_Implementation(const FEnemyAbility& Abili
 {
 	StopHitReactionAnimation();
 	UE_LOG(LogProjectEgyptAI, Log, TEXT("%s ability %s Started"), *GetName(), *Ability.AbilityName.ToString());
+	if (Ability.AbilityType == EEnemyAbilityType::LeapSlam)
+	{
+		StopAnimMontage();
+		return;
+	}
 	PlayAnimMontage(Ability.Montage, Ability.GetPlayRate(), NAME_None);
 }
 
 void AEnemyCharacter::OnAbilityHit_Implementation(const FEnemyAbility& Ability)
 {
+	if (Ability.AbilityType == EEnemyAbilityType::LeapSlam)
+	{
+		ApplyLeapImpact(Ability);
+		return;
+	}
 	const AEnemyAIController* AI = Cast<AEnemyAIController>(GetController());
 	ASetCharacter* Target = AI ? Cast<ASetCharacter>(AI->GetTargetActor()) : nullptr;
 	if (bIsDead || !IsValid(Target) || Target->IsDead() || !Target->CanBeDamaged())
@@ -186,6 +200,37 @@ void AEnemyCharacter::OnAbilityHit_Implementation(const FEnemyAbility& Ability)
 	const FVector Direction = ToTarget.IsNearlyZero() ? GetActorForwardVector() : ToTarget.GetSafeNormal();
 	const FHitResult Hit(Target, Target->GetCapsuleComponent(), Target->GetActorLocation(), -Direction);
 	UGameplayStatics::ApplyPointDamage(Target, Ability.Damage, Direction, Hit, GetController(), this, nullptr);
+}
+
+void AEnemyCharacter::ApplyLeapImpact(const FEnemyAbility& Ability)
+{
+	if (bIsDead || !GetCharacterMovement()->IsMovingOnGround())
+	{
+		return;
+	}
+	const FVector Origin = GetActorLocation() - FVector(0.f, 0.f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	for (TActorIterator<ASetCharacter> It(GetWorld()); It; ++It)
+	{
+		ASetCharacter* Player = *It;
+		if (Player->IsDead() || !Player->CanBeDamaged() || Player->IsDodging())
+		{
+			continue;
+		}
+		const FVector Feet = Player->GetActorLocation() - FVector(0.f, 0.f, Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+		if (FVector::DistSquared2D(Origin, Feet) > FMath::Square(FMath::Max(0.f, Ability.ImpactRadius)) ||
+			FMath::Abs(Feet.Z - Origin.Z) > FMath::Max(0.f, Ability.ImpactHeight))
+		{
+			continue;
+		}
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(EnemyLeapImpact), false, this);
+		Params.AddIgnoredActor(Player);
+		if (!GetWorld()->LineTraceTestByChannel(Origin + FVector(0.f, 0.f, 15.f), Feet + FVector(0.f, 0.f, 15.f),
+			ECC_Visibility, Params))
+		{
+			// ground shockwaves bypass guard; dodge or lift both feet clear of the hit
+			UGameplayStatics::ApplyDamage(Player, Ability.Damage, GetController(), this, nullptr);
+		}
+	}
 }
 
 void AEnemyCharacter::OnAbilityInterrupted_Implementation(const FEnemyAbility& Ability)

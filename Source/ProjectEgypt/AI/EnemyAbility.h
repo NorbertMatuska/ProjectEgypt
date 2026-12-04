@@ -5,6 +5,13 @@
 
 class UAnimMontage;
 
+UENUM(BlueprintType)
+enum class EEnemyAbilityType : uint8
+{
+	Melee,
+	LeapSlam
+};
+
 // one thing an enemy can do to the player: a melee swing, a spell, a lunge...
 // this only holds the settings, the runtime cooldown is tracked by whoever uses it (the controller)
 // simple enemies have one of these, bosses can have many
@@ -16,6 +23,12 @@ struct PROJECTEGYPT_API FEnemyAbility
 	// name for logs and for telling abilities apart, e.g. "Swing" or "Fireball"
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability")
 	FName AbilityName = TEXT("Attack");
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability")
+	EEnemyAbilityType AbilityType = EEnemyAbilityType::Melee;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability", meta = (ClampMin = "0.0"))
+	float SelectionWeight = 1.f;
 
 	// the ability can't be used if the player is closer than this (in cm), e.g. a spell that shouldn't be cast point blank
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability", meta = (ClampMin = "0.0"))
@@ -73,6 +86,27 @@ struct PROJECTEGYPT_API FEnemyAbility
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Movement", meta = (ClampMin = "0.0", Units = "cm"))
 	float CommittedAdvanceDistance = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Leap", meta = (ClampMin = "0.0", Units = "cm"))
+	float RetreatDistance = 180.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Leap", meta = (ClampMin = "0.05", Units = "s"))
+	float RetreatDuration = 0.22f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Leap", meta = (ClampMin = "1.0", Units = "cm"))
+	float LeapHeight = 160.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Leap", meta = (ClampMin = "0.1", Units = "s"))
+	float LeapTravelTime = 0.45f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Leap", meta = (ClampMin = "1.0", Units = "cm"))
+	float MaxLeapDistance = 650.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Leap", meta = (ClampMin = "1.0", Units = "cm"))
+	float ImpactRadius = 220.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Leap", meta = (ClampMin = "0.0", Units = "cm"))
+	float ImpactHeight = 35.f;
 
 	float GetPlayRate() const { return FMath::Max(0.1f, MontagePlayRate); }
 	float GetWindupDuration() const { return FMath::Max(0.f, WindupTime) / GetPlayRate(); }
