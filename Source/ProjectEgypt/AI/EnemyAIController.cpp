@@ -4,6 +4,8 @@
 #include "ProjectEgypt.h"
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AISenseConfig_Sight.h"
+#include "Perception/AISenseConfig_Hearing.h"
+#include "Perception/AISense_Hearing.h"
 #include "Navigation/PathFollowingComponent.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -24,7 +26,6 @@ AEnemyAIController::AEnemyAIController()
 	SightConfig->LoseSightRadius = LoseSightRadius;
 	SightConfig->PeripheralVisionAngleDegrees = PeripheralVisionHalfAngle;
 
-
 	SightConfig->SetMaxAge(ForgetTime); // how long a perceived stimulus stays remembered
 
 	SightConfig->DetectionByAffiliation.bDetectEnemies = true;
@@ -34,6 +35,19 @@ AEnemyAIController::AEnemyAIController()
 	// register sight with the perception component and make it the primary sense
 	PerceptionComponent->ConfigureSense(*SightConfig);
 	PerceptionComponent->SetDominantSense(SightConfig->GetSenseImplementation());
+
+	//hearing config
+	HearingConfig = CreateDefaultSubobject<UAISenseConfig_Hearing>(TEXT("HearingConfig"));
+
+	HearingConfig->HearingRange = HearingRange;
+	HearingConfig->SetMaxAge(HearingMaxAge);
+
+	HearingConfig->DetectionByAffiliation.bDetectEnemies = true;
+	HearingConfig->DetectionByAffiliation.bDetectNeutrals = true;
+	HearingConfig->DetectionByAffiliation.bDetectFriendlies = true;
+
+	//register hearing with the perception component
+	PerceptionComponent->ConfigureSense(*HearingConfig);
 }
 
 void AEnemyAIController::OnPossess(APawn* InPawn)
@@ -54,6 +68,11 @@ void AEnemyAIController::OnPossess(APawn* InPawn)
 	SightConfig->SetMaxAge(ForgetTime);
 	PerceptionComponent->ConfigureSense(*SightConfig);
 
+	//push the final values into the hearing config
+	HearingConfig->HearingRange = HearingRange;
+	HearingConfig->SetMaxAge(HearingMaxAge);
+	PerceptionComponent->ConfigureSense(*HearingConfig);
+
 	// listen for events when something entered/left enemys sight
 	// AddUnique so re-possessing the same pawn doesn't bind the handler twice
 	PerceptionComponent->OnTargetPerceptionUpdated.AddUniqueDynamic(this, &AEnemyAIController::HandleTargetPerceptionUpdated);
@@ -72,6 +91,13 @@ void AEnemyAIController::HandleTargetPerceptionUpdated(AActor* Actor, FAIStimulu
 	const APawn* SensedPawn = Cast<APawn>(Actor);
 	if (!SensedPawn || !SensedPawn->IsPlayerControlled())
 	{
+		return;
+	}
+
+	const bool bIsHearing = Stimulus.Type == UAISense::GetSenseID<UAISense_Hearing>();
+
+	if (bIsHearing) {
+		HandleHeardNoise(Actor, Stimulus);
 		return;
 	}
 
@@ -1004,4 +1030,38 @@ void AEnemyAIController::NotifyParried() {
 			}
 		}
 	}
+}
+
+void AEnemyAIController::HandleHeardNoise(AActor* Actor, const FAIStimulus& Stimulus)
+{
+	if (!Stimulus.WasSuccessfullySensed()) return;
+
+	switch (Awareness) 
+	{
+		case EEnemyAwareness::Alerted:
+		case EEnemyAwareness::Attacking:
+			break; //sight already tracks the player, noise information is not needed
+		case EEnemyAwareness::Unaware: 
+			{
+				TargetActor = Actor;
+				LastKnownTargetLocation = Stimulus.StimulusLocation;
+				SetAwareness(EEnemyAwareness::Searching);
+				break;
+			}
+		case EEnemyAwareness::Searching:
+			{
+				LastKnownTargetLocation = Stimulus.StimulusLocation;
+				EnterAwarenessState(EEnemyAwareness::Searching);
+				break;
+			}
+		case EEnemyAwareness::Staggered:
+			{
+				LastKnownTargetLocation = Stimulus.StimulusLocation;
+				if (AwarenessAfterHitReaction == EEnemyAwareness::Unaware) {
+					AwarenessAfterHitReaction = EEnemyAwareness::Searching;
+				}
+				break;
+			}
+	}
+
 }
