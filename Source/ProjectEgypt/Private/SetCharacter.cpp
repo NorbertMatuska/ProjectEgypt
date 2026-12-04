@@ -27,6 +27,7 @@
 #include "UObject/ConstructorHelpers.h"
 #include "ResourceComponent.h"
 #include "HealthComponent.h"
+#include "AI/PlayerNoiseComponent.h"
 
 ASetCharacter::ASetCharacter()
 {
@@ -72,6 +73,7 @@ ASetCharacter::ASetCharacter()
 
 	HealthComponent = CreateDefaultSubobject<UHealthComponent>(TEXT("HealthComponent"));
 	ManaComponent = CreateDefaultSubobject<UResourceComponent>(TEXT("ManaComponent"));
+	NoiseComponent = CreateDefaultSubobject<UPlayerNoiseComponent>(TEXT("NoiseComponent"));
 }
 
 void ASetCharacter::BeginPlay()
