@@ -19,6 +19,8 @@ struct FKey;
 class UResourceComponent;
 class UHealthComponent;
 class UPlayerNoiseComponent;
+class UPlayerAbilityComponent;
+class UPlayerManaComponent;
 
 UCLASS()
 class PROJECTEGYPT_API ASetCharacter : public ACharacter
@@ -37,6 +39,8 @@ public:
 	void EndGuardMovement();
 	void RefreshMovementFacing();
 	UStaticMeshComponent* GetStaffMesh() const { return Staff; }
+	UPlayerManaComponent* GetManaComponent() const { return ManaComponent; }
+	UStaffCombatComponent* GetStaffCombat() const { return StaffCombat; }
 
 	UFUNCTION(BlueprintCallable, Category = "Death")
 	void Die();
@@ -80,6 +84,9 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI")
 	TObjectPtr<UPlayerNoiseComponent> NoiseComponent;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Abilities")
+	TObjectPtr<UPlayerAbilityComponent> PlayerAbilityComponent;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hit Reaction")
 	TObjectPtr<UAnimSequence> DamageAnimation;
@@ -229,7 +236,7 @@ protected:
 	UHealthComponent* HealthComponent;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = Default, meta = (AllowPrivateAccess = "true"))
-	UResourceComponent* ManaComponent;
+	UPlayerManaComponent* ManaComponent;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Lock On|Animation")
 	bool bUseLockOnLocomotion = false;

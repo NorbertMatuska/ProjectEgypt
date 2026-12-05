@@ -28,6 +28,8 @@
 #include "ResourceComponent.h"
 #include "HealthComponent.h"
 #include "AI/PlayerNoiseComponent.h"
+#include "PlayerAbilityComponent.h"
+#include "PlayerManaComponent.h"
 
 ASetCharacter::ASetCharacter()
 {
@@ -72,8 +74,9 @@ ASetCharacter::ASetCharacter()
 	StaffCombat = CreateDefaultSubobject<UStaffCombatComponent>(TEXT("StaffCombat"));
 
 	HealthComponent = CreateDefaultSubobject<UHealthComponent>(TEXT("HealthComponent"));
-	ManaComponent = CreateDefaultSubobject<UResourceComponent>(TEXT("ManaComponent"));
+	ManaComponent = CreateDefaultSubobject<UPlayerManaComponent>(TEXT("ManaComponent"));
 	NoiseComponent = CreateDefaultSubobject<UPlayerNoiseComponent>(TEXT("NoiseComponent"));
+	PlayerAbilityComponent = CreateDefaultSubobject<UPlayerAbilityComponent>(TEXT("PlayerAbilityComponent"));
 }
 
 void ASetCharacter::BeginPlay()
