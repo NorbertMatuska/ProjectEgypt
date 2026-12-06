@@ -2,6 +2,7 @@
 #include "SetCharacter.h"
 #include "PlayerManaComponent.h"
 #include "StaffCombatComponent.h"
+#include "HealthComponent.h"
 
 // Sets default values for this component's properties
 UPlayerAbilityComponent::UPlayerAbilityComponent()
@@ -20,4 +21,119 @@ void UPlayerAbilityComponent::BeginPlay()
 	if (!PlayerCharacter) return;
 	Mana = PlayerCharacter->GetManaComponent();
 	StaffCombat = PlayerCharacter->GetStaffCombat();
+
+	UnlockedAbilities.Append(StartingAbilities);
+
+}
+
+
+void UPlayerAbilityComponent::TryActivateAbility(EPlayerAbilityType Type) 
+{
+	if (!CanActivateAbility(Type)) return;
+
+	const FPlayerAbility* Ability = Abilities.Find(Type);
+
+	const float RequiredMana = GetRequiredMana(*Ability);
+
+	Mana->UpdateResourceValue(-RequiredMana);
+
+	CurrentAbility = Type;
+
+	PlayerAbilityCooldowns.Add(CurrentAbility, GetWorld()->GetTimeSeconds() + Ability->Cooldown);
+
+	if (Ability->CastDuration <= 0) 
+	{
+		FinishCurrentAbility();
+	}
+	else 
+	{
+		GetWorld()->GetTimerManager().SetTimer(CastTimerHandle, this, 
+			&UPlayerAbilityComponent::FinishCurrentAbility, Ability->CastDuration, false);
+	}
+}
+
+
+bool UPlayerAbilityComponent::CanActivateAbility(EPlayerAbilityType Type) const 
+{
+	if (!PlayerCharacter || !Mana) return false;
+
+	const FPlayerAbility* Ability = Abilities.Find(Type);
+
+	if (!Ability || Type == EPlayerAbilityType::None) return false;
+
+	if (PlayerCharacter->IsDead() || CurrentAbility != EPlayerAbilityType::None) return false;
+
+	if (!IsAbilityUnlocked(Type)) return false;
+
+	const float* AbilityCooldown = PlayerAbilityCooldowns.Find(Type);
+
+	if (AbilityCooldown != nullptr && GetWorld()->GetTimeSeconds() < *AbilityCooldown) return false;
+
+	const float RequiredMana = GetRequiredMana(*Ability);
+
+	if (Mana->GetResourceValue() + UE_KINDA_SMALL_NUMBER < RequiredMana) return false;
+
+	if (Ability->bRequiresLockOnTarget && PlayerCharacter->GetLockOnTarget() == nullptr) return false;
+
+	return true;
+}
+
+bool UPlayerAbilityComponent::IsAbilityUnlocked(EPlayerAbilityType Type) const 
+{
+	return UnlockedAbilities.Contains(Type);
+}
+
+void UPlayerAbilityComponent::UnlockAbility(EPlayerAbilityType Type) 
+{
+	bool bAlreadyInSet = false;
+	UnlockedAbilities.Add(Type, &bAlreadyInSet);
+	if (!bAlreadyInSet) {
+		OnAbilityUnlocked.Broadcast(Type);
+	}
+}
+
+float UPlayerAbilityComponent::GetRequiredMana(const FPlayerAbility& Ability) const
+{
+	return Ability.bRequiresFullMana ? Mana->GetMaxResourceValue() : Ability.ManaCost;
+}
+
+void UPlayerAbilityComponent::FinishCurrentAbility() 
+{
+	EPlayerAbilityType CurrentAbilityType = CurrentAbility;
+	CurrentAbility = EPlayerAbilityType::None;
+	switch (CurrentAbilityType) {
+		case EPlayerAbilityType::Heal:
+		{
+			ApplyAbilityEffectHeal();
+			break;
+		}
+		case EPlayerAbilityType::Execute:
+		{
+			ApplyAbilityEffectExecute();
+			break;
+		}
+		case EPlayerAbilityType::None:
+		{
+			break;
+		}
+	}
+}
+
+void UPlayerAbilityComponent::CancelCurrentAbility()
+{
+	GetWorld()->GetTimerManager().ClearTimer(CastTimerHandle);
+	CurrentAbility = EPlayerAbilityType::None;
+}
+
+void UPlayerAbilityComponent::ApplyAbilityEffectHeal() 
+{
+	if (!PlayerCharacter) return;
+	UHealthComponent* Health = PlayerCharacter->GetHealthComponent();
+	if (!Health) return;
+	Health->UpdateResourceValue(+HealAmount);
+}
+
+void UPlayerAbilityComponent::ApplyAbilityEffectExecute()
+{
+
 }

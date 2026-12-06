@@ -229,6 +229,7 @@ void ASetCharacter::Die()
 	ClearLockOn();
 	GetCharacterMovement()->StopMovementImmediately();
 	GetCharacterMovement()->DisableMovement();
+	PlayerAbilityComponent->CancelCurrentAbility();
 	if (DeathAnimation)
 	{
 		GetMesh()->PlayAnimation(DeathAnimation, false);
@@ -383,12 +384,21 @@ void ASetCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	{
 		EnhancedInput->BindDebugKey(FInputChord(EKeys::J), IE_Pressed, this, &ASetCharacter::TestIncomingAttack, false);
 	}
+	if (bEnableHealTest)
+	{
+		EnhancedInput->BindDebugKey(FInputChord(EKeys::H), IE_Pressed, this, &ASetCharacter::TestHeal, false);
+	}
 #endif
 }
 
 void ASetCharacter::TestDeath(FKey Key, FInputActionValue Value)
 {
 	Die();
+}
+
+void ASetCharacter::TestHeal(FKey Key, FInputActionValue Value) 
+{
+	PlayerAbilityComponent->TryActivateAbility(EPlayerAbilityType::Heal);
 }
 
 void ASetCharacter::TestIncomingAttack(FKey Key, FInputActionValue Value)
@@ -986,5 +996,15 @@ void ASetCharacter::UpdateLockOn(float DeltaTime)
 		const FVector MarkerLocation = TargetPoint + FVector(0.f, 0.f, BoundsExtent.Z + 20.f);
 		DrawDebugSphere(GetWorld(), MarkerLocation, 12.f, 12, FColor::Yellow, false, 0.f, 0, 1.5f);
 	}
+}
+
+AActor* ASetCharacter::GetLockOnTarget() const 
+{
+	return LockOnTarget.Get();
+}
+
+UHealthComponent* ASetCharacter::GetHealthComponent() const 
+{
+	return HealthComponent;
 }
 

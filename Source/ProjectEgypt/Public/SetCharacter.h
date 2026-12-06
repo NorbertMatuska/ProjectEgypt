@@ -54,6 +54,11 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Hit Reaction")
 	bool IsHitReacting() const { return bIsHitReacting; }
 
+	AActor* GetLockOnTarget() const;
+
+	UHealthComponent* GetHealthComponent() const;
+
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
@@ -105,6 +110,9 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Debug", meta = (DisplayName = "Enable Parry Test (J)"))
 	bool bEnableParryTest = true;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Debug", meta = (DisplayName = "Enable Heal Test (H)"))
+	bool bEnableHealTest = true;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;
@@ -264,6 +272,7 @@ private:
 
 	void RefreshGuardMovementSpeed();
 	void TestDeath(FKey Key, FInputActionValue Value);
+	void TestHeal(FKey Key, FInputActionValue Value);
 	void TestIncomingAttack(FKey Key, FInputActionValue Value);
 	void DeliverTestAttack();
 	void Move(const FInputActionValue& Value);
