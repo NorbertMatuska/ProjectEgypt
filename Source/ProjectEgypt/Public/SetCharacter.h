@@ -18,6 +18,7 @@ struct FKey;
 
 class UResourceComponent;
 class UHealthComponent;
+class UPlayerNoiseComponent;
 
 UCLASS()
 class PROJECTEGYPT_API ASetCharacter : public ACharacter
@@ -76,6 +77,9 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Death")
 	TObjectPtr<UAnimSequence> DeathAnimation;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI")
+	TObjectPtr<UPlayerNoiseComponent> NoiseComponent;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hit Reaction")
 	TObjectPtr<UAnimSequence> DamageAnimation;
