@@ -8,6 +8,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshSocket.h"
 #include "Engine/DamageEvents.h"
 #include "Engine/Engine.h"
 #include "DrawDebugHelpers.h"
@@ -63,11 +64,22 @@ ASetCharacter::ASetCharacter()
 	Staff->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Staff->SetRelativeLocation(FVector(-8.f, -30.f, 0.f));
 	Staff->SetRelativeRotation(FRotator(0.f, 0.f, 90.f));
-	Staff->SetRelativeScale3D(FVector(0.03f, 0.03f, 2.f));
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> StaffShape(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> StaffShape(TEXT("/Game/weapons/staff.staff"));
 	if (StaffShape.Succeeded())
 	{
 		Staff->SetStaticMesh(StaffShape.Object);
+		const UStaticMeshSocket* Grip = StaffShape.Object->FindSocket(TEXT("StaffGrip"));
+		const UStaticMeshSocket* Base = StaffShape.Object->FindSocket(TEXT("StaffBase"));
+		const UStaticMeshSocket* Tip = StaffShape.Object->FindSocket(TEXT("StaffTip"));
+		if (Grip && Base && Tip)
+		{
+			// align the diagonal art mesh with the existing hold
+			const float Scale = 200.f / FMath::Max(1.f, (Tip->RelativeLocation - Base->RelativeLocation).Size());
+			const FQuat Rotation = Staff->GetRelativeRotation().Quaternion() * Grip->RelativeRotation.Quaternion().Inverse();
+			Staff->SetRelativeLocation(Staff->GetRelativeLocation() - Rotation.RotateVector(Grip->RelativeLocation * Scale));
+			Staff->SetRelativeRotation(Rotation);
+			Staff->SetRelativeScale3D(FVector(Scale));
+		}
 	}
 	StaffCombat = CreateDefaultSubobject<UStaffCombatComponent>(TEXT("StaffCombat"));
 
