@@ -403,9 +403,21 @@ void UStaffCombatComponent::TraceStaffHits(bool bFirstActiveFrame)
 	{
 		return;
 	}
-	const float HalfLength = Staff->GetStaticMesh()->GetBoundingBox().GetExtent().Z * FMath::Abs(Staff->GetComponentScale().Z);
-	const FVector Base = Staff->GetComponentLocation() - Staff->GetUpVector() * HalfLength;
-	const FVector Tip = Staff->GetComponentLocation() + Staff->GetUpVector() * HalfLength;
+	FVector Base;
+	FVector Tip;
+	if (Staff->DoesSocketExist(TEXT("StaffBase")) && Staff->DoesSocketExist(TEXT("StaffTip")))
+	{
+		// the trace follows the shaft even when the mesh has an offset pivot
+		Base = Staff->GetSocketLocation(TEXT("StaffBase"));
+		Tip = Staff->GetSocketLocation(TEXT("StaffTip"));
+	}
+	else
+	{
+		const FBox Bounds = Staff->GetStaticMesh()->GetBoundingBox();
+		const FVector HalfLength(0.f, 0.f, Bounds.GetExtent().Z);
+		Base = Staff->GetComponentTransform().TransformPosition(Bounds.GetCenter() - HalfLength);
+		Tip = Staff->GetComponentTransform().TransformPosition(Bounds.GetCenter() + HalfLength);
+	}
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(StaffAttack), false, Character);
 	const FCollisionShape Shape = FCollisionShape::MakeSphere(FMath::Max(0.1f, HitRadius));
 	auto Sweep = [&](const FVector& Start, const FVector& End)

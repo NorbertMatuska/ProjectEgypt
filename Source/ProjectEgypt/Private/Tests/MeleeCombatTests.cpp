@@ -125,6 +125,17 @@ bool FCombatHitDetectionTest::RunTest(const FString& Parameters)
 	Combat->TraceStaffHits(true);
 	TestEqual(TEXT("Weapon sweeps also hit pawn capsules that ignore Visibility"), Health(Front), 60.f);
 	Combat->CancelAttack();
+
+	UStaticMeshComponent* Staff = Player->GetStaffMesh();
+	if (TestTrue(TEXT("The staff model supplies its actual tip"), Staff->DoesSocketExist(TEXT("StaffTip"))))
+	{
+		Combat->ComboHit = 1;
+		Staff->SetWorldScale3D(FVector::OneVector);
+		Staff->SetWorldLocation(Staff->GetComponentLocation() + Front->GetActorLocation() - Staff->GetSocketLocation(TEXT("StaffTip")));
+		Combat->TraceStaffHits(true);
+		TestEqual(TEXT("The diagonal staff can hit at its tip while its pivot is elsewhere"), Health(Front), 40.f);
+		Combat->CancelAttack();
+	}
 	return true;
 }
 
