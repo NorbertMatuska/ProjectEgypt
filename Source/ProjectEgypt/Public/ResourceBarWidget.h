@@ -17,7 +17,6 @@ UCLASS()
 class PROJECTEGYPT_API UResourceBarWidget : public UUserWidget
 {
 	GENERATED_BODY()
-	friend class FResourceBarTrailTest;
 
 	TWeakObjectPtr<UResourceComponent> TargetResourceComponent;
 	float LastResourceValue = 0.f;

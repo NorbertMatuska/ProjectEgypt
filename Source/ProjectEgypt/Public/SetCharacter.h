@@ -241,13 +241,6 @@ protected:
 	float LockOnLocomotionPlayRate = 1.f;
 	
 private:
-	friend class FStaffParryTest;
-	friend class FGuardInputTest;
-	friend class FPlayerHitReactionTest;
-	friend class FEnemyLeapTest;
-	friend class FLockOnCameraTest;
-	friend class FLockOnCatchUpTest;
-	friend class FLockOnMovementTest;
 	void StartHitReaction();
 	void EndHitReaction();
 
