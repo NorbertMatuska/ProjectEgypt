@@ -10,6 +10,7 @@
 class UStaticMeshComponent;
 class UHealthComponent;
 class UAnimSequence;
+class UJumpAnimationComponent;
 
 //Base class for enemy
 UCLASS()
@@ -72,6 +73,9 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI|Health")
 	TObjectPtr<UHealthComponent> HealthComponent;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Animation")
+	TObjectPtr<UJumpAnimationComponent> JumpAnimations;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Death")
 	TObjectPtr<UAnimSequence> DeathAnimation;

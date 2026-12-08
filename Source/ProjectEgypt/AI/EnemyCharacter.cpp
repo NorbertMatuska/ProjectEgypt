@@ -11,6 +11,7 @@
 #include "Animation/AnimSequence.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "HealthComponent.h"
+#include "JumpAnimationComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "SetCharacter.h"
 #include "Engine/World.h"
@@ -35,6 +36,7 @@ AEnemyCharacter::AEnemyCharacter()
 	AIControllerClass = AEnemyAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	HealthComponent = CreateDefaultSubobject<UHealthComponent>(TEXT("HealthComponent"));
+	JumpAnimations = CreateDefaultSubobject<UJumpAnimationComponent>(TEXT("JumpAnimations"));
 
 	OverheadWidget = CreateDefaultSubobject<UWidgetComponent>(TEXT("OverheadWidget"));
 	OverheadWidget->SetupAttachment(GetRootComponent());

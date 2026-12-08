@@ -1,5 +1,6 @@
 #include "SetCharacter.h"
 #include "StaffCombatComponent.h"
+#include "JumpAnimationComponent.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
@@ -82,6 +83,7 @@ ASetCharacter::ASetCharacter()
 		}
 	}
 	StaffCombat = CreateDefaultSubobject<UStaffCombatComponent>(TEXT("StaffCombat"));
+	JumpAnimations = CreateDefaultSubobject<UJumpAnimationComponent>(TEXT("JumpAnimations"));
 
 	HealthComponent = CreateDefaultSubobject<UHealthComponent>(TEXT("HealthComponent"));
 	ManaComponent = CreateDefaultSubobject<UResourceComponent>(TEXT("ManaComponent"));
