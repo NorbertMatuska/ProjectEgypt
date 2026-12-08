@@ -3,6 +3,7 @@
 #include "PlayerManaComponent.h"
 #include "StaffCombatComponent.h"
 #include "HealthComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
 
 // Sets default values for this component's properties
 UPlayerAbilityComponent::UPlayerAbilityComponent()
@@ -31,6 +32,12 @@ void UPlayerAbilityComponent::TryActivateAbility(EPlayerAbilityType Type)
 {
 	if (!CanActivateAbility(Type)) return;
 
+	PlayerCharacter->PrepareForStaffAttack();
+
+	PlayerCharacter->ConsumeMovementInputVector();
+
+	PlayerCharacter->GetCharacterMovement()->StopMovementImmediately();
+
 	const FPlayerAbility* Ability = Abilities.Find(Type);
 
 	const float RequiredMana = GetRequiredMana(*Ability);
@@ -55,13 +62,21 @@ void UPlayerAbilityComponent::TryActivateAbility(EPlayerAbilityType Type)
 
 bool UPlayerAbilityComponent::CanActivateAbility(EPlayerAbilityType Type) const 
 {
-	if (!PlayerCharacter || !Mana) return false;
+	if (!PlayerCharacter || !Mana || !StaffCombat) return false;
 
 	const FPlayerAbility* Ability = Abilities.Find(Type);
 
 	if (!Ability || Type == EPlayerAbilityType::None) return false;
 
 	if (PlayerCharacter->IsDead() || CurrentAbility != EPlayerAbilityType::None) return false;
+
+	if (PlayerCharacter->IsHitReacting() || PlayerCharacter->IsDodging())  return false;
+
+	UCharacterMovementComponent* PlayerMovement = PlayerCharacter->GetCharacterMovement();
+
+	if (!PlayerMovement || !PlayerMovement->IsMovingOnGround()) return false;
+
+	if (StaffCombat->IsAttacking() || StaffCombat->IsGuarding()) return false;
 
 	if (!IsAbilityUnlocked(Type)) return false;
 
@@ -124,6 +139,29 @@ void UPlayerAbilityComponent::CancelCurrentAbility()
 	GetWorld()->GetTimerManager().ClearTimer(CastTimerHandle);
 	CurrentAbility = EPlayerAbilityType::None;
 }
+
+void UPlayerAbilityComponent::InterruptCurrentAbility() 
+{
+	if (CurrentAbility == EPlayerAbilityType::None) return;
+
+	const FPlayerAbility* Ability = Abilities.Find(CurrentAbility);
+
+	if (!Ability) return;
+
+	if (Ability->bIsInterruptible) 
+	{
+		CancelCurrentAbility();
+	}
+
+	return;
+}
+
+bool UPlayerAbilityComponent::IsCasting() const
+{
+	return (CurrentAbility != EPlayerAbilityType::None);
+}
+
+
 
 void UPlayerAbilityComponent::ApplyAbilityEffectHeal() 
 {

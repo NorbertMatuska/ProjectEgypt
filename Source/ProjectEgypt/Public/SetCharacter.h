@@ -111,9 +111,6 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Debug", meta = (DisplayName = "Enable Parry Test (J)"))
 	bool bEnableParryTest = true;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Debug", meta = (DisplayName = "Enable Heal Test (H)"))
-	bool bEnableHealTest = true;
-
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;
 
@@ -128,6 +125,9 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input", meta = (DisplayName = "Dodge / Sprint Action"))
 	TObjectPtr<UInputAction> SprintAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input", meta = (DisplayName = "Heal"))
+	TObjectPtr<UInputAction> HealAction;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	TObjectPtr<UInputAction> LockOnAction;
@@ -272,7 +272,6 @@ private:
 
 	void RefreshGuardMovementSpeed();
 	void TestDeath(FKey Key, FInputActionValue Value);
-	void TestHeal(FKey Key, FInputActionValue Value);
 	void TestIncomingAttack(FKey Key, FInputActionValue Value);
 	void DeliverTestAttack();
 	void Move(const FInputActionValue& Value);
@@ -296,6 +295,7 @@ private:
 	bool HasLockOnLineOfSight(const AActor* Target) const;
 	FVector GetLockOnTargetPoint(const AActor* Target) const;
 	float GetLockOnAirborneHeight() const;
+	void HealPressed();
 
 	float WalkSpeedBeforeSprint = 0.f;
 	float WalkSpeedBeforeGuard = 0.f;

@@ -32,6 +32,10 @@ public:
 
 	void CancelCurrentAbility();
 
+	void InterruptCurrentAbility();
+
+	bool IsCasting() const;
+
 protected:
 	// Called when the game starts
 	virtual void BeginPlay() override;

@@ -113,6 +113,7 @@ void ASetCharacter::UnPossessed()
 	GetWorldTimerManager().ClearTimer(TestAttackTimerHandle);
 	StaffCombat->StopGuard();
 	StaffCombat->CancelAttack();
+	PlayerAbilityComponent->CancelCurrentAbility();
 	StopMoving();
 	ClearLockOn();
 	DodgeSprintReleased();
@@ -122,7 +123,7 @@ void ASetCharacter::UnPossessed()
 
 bool ASetCharacter::CanStartStaffAttack() const
 {
-	return !bIsDead && !bIsHitReacting && Controller && !bIsDodging && !StaffCombat->IsGuarding() && GetCharacterMovement()->IsMovingOnGround();
+	return !bIsDead && !bIsHitReacting && Controller && !bIsDodging && !StaffCombat->IsGuarding() && GetCharacterMovement()->IsMovingOnGround() && !PlayerAbilityComponent->IsCasting();
 }
 
 float ASetCharacter::TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
@@ -172,6 +173,7 @@ void ASetCharacter::StartHitReaction()
 	bIsHitReacting = true;
 	StaffCombat->StopGuard();
 	StaffCombat->CancelAttack();
+	PlayerAbilityComponent->InterruptCurrentAbility();
 	DodgeSprintReleased();
 	EndDodge();
 	StopJumping();
@@ -375,6 +377,11 @@ void ASetCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	}
 	StaffCombat->BindInput(EnhancedInput);
 
+	if (HealAction)
+	{
+		EnhancedInput->BindAction(HealAction, ETriggerEvent::Started, this, &ASetCharacter::HealPressed);
+	}
+
 #ifdef DEV_ONLY_KEY_BINDINGS_AVAILABLE
 	if (bEnableDeathTest)
 	{
@@ -384,21 +391,12 @@ void ASetCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	{
 		EnhancedInput->BindDebugKey(FInputChord(EKeys::J), IE_Pressed, this, &ASetCharacter::TestIncomingAttack, false);
 	}
-	if (bEnableHealTest)
-	{
-		EnhancedInput->BindDebugKey(FInputChord(EKeys::H), IE_Pressed, this, &ASetCharacter::TestHeal, false);
-	}
 #endif
 }
 
 void ASetCharacter::TestDeath(FKey Key, FInputActionValue Value)
 {
 	Die();
-}
-
-void ASetCharacter::TestHeal(FKey Key, FInputActionValue Value) 
-{
-	PlayerAbilityComponent->TryActivateAbility(EPlayerAbilityType::Heal);
 }
 
 void ASetCharacter::TestIncomingAttack(FKey Key, FInputActionValue Value)
@@ -430,7 +428,7 @@ void ASetCharacter::DeliverTestAttack()
 
 void ASetCharacter::DodgeSprintPressed()
 {
-	if (bIsDead || bIsHitReacting || bDodgeSprintHeld)
+	if (bIsDead || bIsHitReacting || bDodgeSprintHeld || PlayerAbilityComponent->IsCasting())
 	{
 		return;
 	}
@@ -480,7 +478,7 @@ void ASetCharacter::StopSprinting()
 
 void ASetCharacter::TryJump()
 {
-	if (!bIsDead && !bIsHitReacting && !bIsDodging && !StaffCombat->IsAttacking())
+	if (!bIsDead && !bIsHitReacting && !bIsDodging && !StaffCombat->IsAttacking() && !PlayerAbilityComponent->IsCasting())
 	{
 		StaffCombat->StopGuard();
 		StaffCombat->CancelAttack();
@@ -592,7 +590,7 @@ void ASetCharacter::Move(const FInputActionValue& Value)
 	DesiredMovementDirection = MovementRotation.GetUnitAxis(EAxis::X) * MovementInput.Y +
 		MovementRotation.GetUnitAxis(EAxis::Y) * MovementInput.X;
 	StaffCombat->SetMovementIntent(!DesiredMovementDirection.IsNearlyZero());
-	if (!StaffCombat->IsAttacking())
+	if (!StaffCombat->IsAttacking() && !PlayerAbilityComponent->IsCasting())
 	{
 		AddMovementInput(DesiredMovementDirection, 1.f);
 	}
@@ -1006,5 +1004,10 @@ AActor* ASetCharacter::GetLockOnTarget() const
 UHealthComponent* ASetCharacter::GetHealthComponent() const 
 {
 	return HealthComponent;
+}
+
+void ASetCharacter::HealPressed() 
+{
+	PlayerAbilityComponent->TryActivateAbility(EPlayerAbilityType::Heal);
 }
 
