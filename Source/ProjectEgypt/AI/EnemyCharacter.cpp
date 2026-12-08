@@ -291,8 +291,16 @@ void AEnemyCharacter::ReactToPerfectParry()
 	}
 	if (!bIsDead)
 	{
-		NextHitReactionAllowedTime = GetWorld()->GetTimeSeconds() + GetHitReactionDuration() + FMath::Max(0.f, HitReactionImmunity);
+		const float Duration = GetPerfectParryStaggerDuration();
+		NextHitReactionAllowedTime = GetWorld()->GetTimeSeconds() + Duration + FMath::Max(0.f, HitReactionImmunity);
 		OnHitReaction();
+		if (UAnimInstance* Anim = GetMesh()->GetAnimInstance(); Anim && HitReactionMontage && DamageAnimation)
+		{
+			// stretch the existing damage animation across the stagger opening
+			Anim->Montage_SetPlayRate(HitReactionMontage, FMath::Max(0.01f, DamageAnimation->GetPlayLength() / Duration));
+			GetWorldTimerManager().SetTimer(HitReactionAnimationTimer, this,
+				&AEnemyCharacter::StopHitReactionAnimation, Duration, false);
+		}
 	}
 }
 

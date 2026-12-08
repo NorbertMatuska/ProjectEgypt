@@ -28,6 +28,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "AI|Death")
 	bool IsDead() const { return bIsDead; }
 	float GetHitReactionDuration() const { return FMath::Max(0.05f, HitReactionDuration); }
+	float GetPerfectParryStaggerDuration() const { return FMath::Max(0.05f, PerfectParryStaggerDuration); }
 	void ReactToPerfectParry();
 
 	UFUNCTION(BlueprintPure, Category = "AI|Combat")
@@ -88,6 +89,9 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Hit Reaction", meta = (ClampMin = "0.0", Units = "s"))
 	float HitReactionImmunity = 1.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Hit Reaction", meta = (ClampMin = "0.05", Units = "s"))
+	float PerfectParryStaggerDuration = 2.f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Hit Reaction")
 	FName HitReactionSlot = NAME_None;

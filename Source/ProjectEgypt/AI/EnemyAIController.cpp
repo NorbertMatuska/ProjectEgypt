@@ -1029,9 +1029,11 @@ void AEnemyAIController::NotifyParried() {
 			}
 			if (AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn()))
 			{
-				Enemy->OnAbilityInterrupted(*Ability);
-				PhaseTimeRemaining = FMath::Max(PhaseTimeRemaining, Enemy->GetHitReactionDuration());
-				Enemy->ReactToPerfectParry();
+				// the last deflection opens a fixed window; hits cannot keep resetting it
+				if (TryStartHitReaction(Enemy->GetPerfectParryStaggerDuration()))
+				{
+					Enemy->ReactToPerfectParry();
+				}
 			}
 		}
 	}
