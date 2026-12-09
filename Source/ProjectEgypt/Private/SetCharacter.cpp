@@ -128,7 +128,7 @@ bool ASetCharacter::CanStartStaffAttack() const
 
 float ASetCharacter::TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
-	if (bIsDead || !CanBeDamaged() || !FMath::IsFinite(DamageAmount) || DamageAmount <= 0.f)
+	if (bIsDead || !CanBeDamaged() || !FMath::IsFinite(DamageAmount) || DamageAmount <= 0.f || PlayerAbilityComponent->IsInvulnerable())
 	{
 		return 0.f;
 	}
@@ -380,6 +380,11 @@ void ASetCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	if (HealAction)
 	{
 		EnhancedInput->BindAction(HealAction, ETriggerEvent::Started, this, &ASetCharacter::HealPressed);
+	}
+
+	if (ExecuteAction)
+	{
+		EnhancedInput->BindAction(ExecuteAction, ETriggerEvent::Started, this, &ASetCharacter::ExecutePressed);
 	}
 
 #ifdef DEV_ONLY_KEY_BINDINGS_AVAILABLE
@@ -1009,5 +1014,10 @@ UHealthComponent* ASetCharacter::GetHealthComponent() const
 void ASetCharacter::HealPressed() 
 {
 	PlayerAbilityComponent->TryActivateAbility(EPlayerAbilityType::Heal);
+}
+
+void ASetCharacter::ExecutePressed()
+{
+	PlayerAbilityComponent->TryActivateAbility(EPlayerAbilityType::Execute);
 }
 

@@ -129,6 +129,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input", meta = (DisplayName = "Heal"))
 	TObjectPtr<UInputAction> HealAction;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input", meta = (DisplayName = "Execute"))
+	TObjectPtr<UInputAction> ExecuteAction;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	TObjectPtr<UInputAction> LockOnAction;
 
@@ -296,6 +299,7 @@ private:
 	FVector GetLockOnTargetPoint(const AActor* Target) const;
 	float GetLockOnAirborneHeight() const;
 	void HealPressed();
+	void ExecutePressed();
 
 	float WalkSpeedBeforeSprint = 0.f;
 	float WalkSpeedBeforeGuard = 0.f;

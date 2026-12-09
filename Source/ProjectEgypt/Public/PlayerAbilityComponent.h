@@ -36,6 +36,8 @@ public:
 
 	bool IsCasting() const;
 
+	bool IsInvulnerable() const;
+
 protected:
 	// Called when the game starts
 	virtual void BeginPlay() override;
@@ -64,6 +66,8 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimMontage> CastMontage;
+
+	TWeakObjectPtr<AActor> AbilityTarget;
 
 	bool CanActivateAbility(EPlayerAbilityType Type) const;
 

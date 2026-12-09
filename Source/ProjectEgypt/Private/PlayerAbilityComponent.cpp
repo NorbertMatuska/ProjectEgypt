@@ -6,6 +6,8 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimInstance.h"
+#include "Kismet/GameplayStatics.h"
+#include "GameFramework/DamageType.h"
 
 // Sets default values for this component's properties
 UPlayerAbilityComponent::UPlayerAbilityComponent()
@@ -25,6 +27,7 @@ void UPlayerAbilityComponent::BeginPlay()
 	Mana = PlayerCharacter->GetManaComponent();
 	StaffCombat = PlayerCharacter->GetStaffCombat();
 	CastMontage = nullptr;
+	AbilityTarget = nullptr;
 
 	UnlockedAbilities.Append(StartingAbilities);
 
@@ -48,6 +51,8 @@ void UPlayerAbilityComponent::TryActivateAbility(EPlayerAbilityType Type)
 	Mana->UpdateResourceValue(-RequiredMana);
 
 	CurrentAbility = Type;
+
+	AbilityTarget = PlayerCharacter->GetLockOnTarget();
 
 	PlayerAbilityCooldowns.Add(CurrentAbility, GetWorld()->GetTimeSeconds() + Ability->Cooldown);
 
@@ -100,7 +105,12 @@ bool UPlayerAbilityComponent::CanActivateAbility(EPlayerAbilityType Type) const
 
 	if (Mana->GetResourceValue() + UE_KINDA_SMALL_NUMBER < RequiredMana) return false;
 
-	if (Ability->bRequiresLockOnTarget && PlayerCharacter->GetLockOnTarget() == nullptr) return false;
+	const AActor* LockOnTarget = PlayerCharacter->GetLockOnTarget();
+
+	if (Ability->bRequiresLockOnTarget && !LockOnTarget) return false;
+
+	if (Ability->MaxRange > 0 && LockOnTarget
+		&& FVector::Dist2D(PlayerCharacter->GetActorLocation(), LockOnTarget->GetActorLocation()) > Ability->MaxRange) return false;
 
 	return true;
 }
@@ -145,6 +155,7 @@ void UPlayerAbilityComponent::FinishCurrentAbility()
 			break;
 		}
 	}
+	AbilityTarget = nullptr;
 }
 
 void UPlayerAbilityComponent::CancelCurrentAbility()
@@ -152,6 +163,7 @@ void UPlayerAbilityComponent::CancelCurrentAbility()
 	GetWorld()->GetTimerManager().ClearTimer(CastTimerHandle);
 	CurrentAbility = EPlayerAbilityType::None;
 	StopCastAnimation();
+	AbilityTarget = nullptr;
 }
 
 void UPlayerAbilityComponent::InterruptCurrentAbility() 
@@ -173,6 +185,14 @@ void UPlayerAbilityComponent::InterruptCurrentAbility()
 bool UPlayerAbilityComponent::IsCasting() const
 {
 	return (CurrentAbility != EPlayerAbilityType::None);
+}
+
+bool UPlayerAbilityComponent::IsInvulnerable() const
+{
+	if (CurrentAbility == EPlayerAbilityType::None) return false;
+	const FPlayerAbility* Ability = Abilities.Find(CurrentAbility);
+	if (!Ability) return false;
+	return (Ability->bIsInvulnerable);
 }
 
 void UPlayerAbilityComponent::StopCastAnimation() 
@@ -197,5 +217,11 @@ void UPlayerAbilityComponent::ApplyAbilityEffectHeal()
 
 void UPlayerAbilityComponent::ApplyAbilityEffectExecute()
 {
-
+	AActor* Target = AbilityTarget.Get();
+	if (!Target) return;
+	UHealthComponent* TargetHealthComponent = Target->FindComponentByClass<UHealthComponent>();
+	if (!TargetHealthComponent) return;
+	float TargetHealth = TargetHealthComponent->GetResourceValue();
+	if (TargetHealth <= 0) return;
+	UGameplayStatics::ApplyDamage(Target, TargetHealth, PlayerCharacter->GetController(), PlayerCharacter, UDamageType::StaticClass());
 }

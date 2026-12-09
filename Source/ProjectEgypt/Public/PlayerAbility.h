@@ -18,6 +18,7 @@ struct FPlayerAbility
 {
 	GENERATED_BODY()
 
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability", meta = (EditCondition = "!bRequiresFullMana"))
 	float ManaCost = 35.f;
 
@@ -35,6 +36,13 @@ struct FPlayerAbility
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability")
 	float Cooldown = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability")
+	bool bIsInvulnerable = false;
+
+	//at 0.f it doesnt have any range restriction
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability")
+	float MaxRange = 0.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability")
 	TObjectPtr<UAnimSequenceBase> CastAnimation;
