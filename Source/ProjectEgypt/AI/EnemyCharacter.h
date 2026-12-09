@@ -109,13 +109,6 @@ protected:
 	TArray<FEnemyAbility> Abilities;
 
 private:
-	friend class FEnemyHitReactionTest;
-	friend class FEnemyReactionAnimationTest;
-	friend class FEnemyAttackMovementTest;
-	friend class FEnemyComboTest;
-	friend class FEnemyVariantTest;
-	friend class FEnemyLeapTest;
-	friend class FEnemyAbilitySelectionTest;
 	void ApplyLeapImpact(const FEnemyAbility& Ability);
 	void StopHitReactionAnimation();
 

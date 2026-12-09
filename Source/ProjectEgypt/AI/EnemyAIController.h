@@ -181,15 +181,6 @@ protected:
 	const FEnemyAbility* GetCurrentAbility() const;
 
 private:
-	friend class FEnemyMeleeTest;
-	friend class FEnemyHitReactionTest;
-	friend class FEnemyReactionAnimationTest;
-	friend class FEnemyChaseTest;
-	friend class FEnemyAttackMovementTest;
-	friend class FEnemyComboTest;
-	friend class FEnemyVariantTest;
-	friend class FEnemyLeapTest;
-	friend class FEnemyAbilitySelectionTest;
 	int32 SelectWeightedAbility(float DistanceToTarget, float SelectionFraction) const;
 	void BeginLeapAttack(const FEnemyAbility& Ability);
 	void BeginLeapRise(const FEnemyAbility& Ability);
