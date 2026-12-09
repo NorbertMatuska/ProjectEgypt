@@ -161,6 +161,7 @@ EStaffDefenseResult UStaffCombatComponent::ResolveIncomingAttack(const FVector& 
 		{
 			Enemy->NotifyParried();
 		}
+		UGameplayStatics::PlaySoundAtLocation(this, ParrySound, Character->GetActorLocation(), 1.0f, 1.0f);
 	}
 	if (Result != EStaffDefenseResult::Unblocked)
 	{

@@ -173,4 +173,7 @@ private:
 	FVector PreviousStaffBase = FVector::ZeroVector;
 	FVector PreviousStaffTip = FVector::ZeroVector;
 	TSet<TWeakObjectPtr<AActor>> HitTargets;
+
+	UPROPERTY(EditAnywhere, meta = (AllowPrivateAccess = "true"))
+	USoundBase* ParrySound;
 };
