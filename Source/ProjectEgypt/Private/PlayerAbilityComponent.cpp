@@ -4,6 +4,8 @@
 #include "StaffCombatComponent.h"
 #include "HealthComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimInstance.h"
 
 // Sets default values for this component's properties
 UPlayerAbilityComponent::UPlayerAbilityComponent()
@@ -22,6 +24,7 @@ void UPlayerAbilityComponent::BeginPlay()
 	if (!PlayerCharacter) return;
 	Mana = PlayerCharacter->GetManaComponent();
 	StaffCombat = PlayerCharacter->GetStaffCombat();
+	CastMontage = nullptr;
 
 	UnlockedAbilities.Append(StartingAbilities);
 
@@ -54,6 +57,15 @@ void UPlayerAbilityComponent::TryActivateAbility(EPlayerAbilityType Type)
 	}
 	else 
 	{
+		UAnimInstance* Anim = PlayerCharacter->GetMesh()->GetAnimInstance();
+		if (Anim && Ability->CastAnimation)
+		{
+			float PlayRate = Ability->CastAnimation->GetPlayLength() / Ability->CastDuration;
+			float BlendIn, BlendOut;
+			BlendIn = BlendOut = 0.1f;
+			CastMontage = Anim->PlaySlotAnimationAsDynamicMontage(Ability->CastAnimation, StaffCombat->GetAnimationSlot(),
+				BlendIn, BlendOut, PlayRate);
+		}
 		GetWorld()->GetTimerManager().SetTimer(CastTimerHandle, this, 
 			&UPlayerAbilityComponent::FinishCurrentAbility, Ability->CastDuration, false);
 	}
@@ -116,6 +128,7 @@ void UPlayerAbilityComponent::FinishCurrentAbility()
 {
 	EPlayerAbilityType CurrentAbilityType = CurrentAbility;
 	CurrentAbility = EPlayerAbilityType::None;
+	StopCastAnimation();
 	switch (CurrentAbilityType) {
 		case EPlayerAbilityType::Heal:
 		{
@@ -138,6 +151,7 @@ void UPlayerAbilityComponent::CancelCurrentAbility()
 {
 	GetWorld()->GetTimerManager().ClearTimer(CastTimerHandle);
 	CurrentAbility = EPlayerAbilityType::None;
+	StopCastAnimation();
 }
 
 void UPlayerAbilityComponent::InterruptCurrentAbility() 
@@ -161,6 +175,16 @@ bool UPlayerAbilityComponent::IsCasting() const
 	return (CurrentAbility != EPlayerAbilityType::None);
 }
 
+void UPlayerAbilityComponent::StopCastAnimation() 
+{
+	if (!PlayerCharacter) return;
+
+	if (UAnimInstance* Anim = PlayerCharacter->GetMesh()->GetAnimInstance(); Anim && CastMontage)
+	{
+		Anim->Montage_Stop(0.1, CastMontage);
+		CastMontage = nullptr;
+	}
+}
 
 
 void UPlayerAbilityComponent::ApplyAbilityEffectHeal() 

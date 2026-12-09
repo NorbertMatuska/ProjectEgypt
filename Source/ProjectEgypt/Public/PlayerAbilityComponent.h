@@ -62,6 +62,9 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UStaffCombatComponent> StaffCombat;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimMontage> CastMontage;
+
 	bool CanActivateAbility(EPlayerAbilityType Type) const;
 
 	EPlayerAbilityType CurrentAbility = EPlayerAbilityType::None;
@@ -77,5 +80,7 @@ private:
 	void ApplyAbilityEffectHeal();
 
 	void ApplyAbilityEffectExecute();
+
+	void StopCastAnimation();
 
 };

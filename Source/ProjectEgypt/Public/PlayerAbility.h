@@ -3,6 +3,8 @@
 #include "CoreMinimal.h"
 #include "PlayerAbility.generated.h"
 
+class UAnimSequenceBase;
+
 UENUM(BlueprintType)
 enum class EPlayerAbilityType : uint8
 {
@@ -33,5 +35,8 @@ struct FPlayerAbility
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability")
 	float Cooldown = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability")
+	TObjectPtr<UAnimSequenceBase> CastAnimation;
 
 };
