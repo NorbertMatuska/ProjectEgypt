@@ -13,6 +13,7 @@ class UInputMappingContext;
 class USpringArmComponent;
 class UStaticMeshComponent;
 class UStaffCombatComponent;
+class UJumpAnimationComponent;
 struct FInputActionValue;
 struct FKey;
 
@@ -83,6 +84,9 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat")
 	TObjectPtr<UStaffCombatComponent> StaffCombat;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Animation")
+	TObjectPtr<UJumpAnimationComponent> JumpAnimations;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Death")
 	TObjectPtr<UAnimSequence> DeathAnimation;
