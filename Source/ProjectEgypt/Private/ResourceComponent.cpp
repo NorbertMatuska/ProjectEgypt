@@ -19,7 +19,7 @@ void UResourceComponent::BeginPlay()
 {
 	Super::BeginPlay();
 	MaxResourceValue = FMath::IsFinite(MaxResourceValue) ? FMath::Max(0.f, MaxResourceValue) : 0.f;
-	ResourceValue = MaxResourceValue;
+	ResourceValue = MaxResourceValue * StartingFraction;
 
 	// ...
 	
