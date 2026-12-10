@@ -30,6 +30,8 @@
 #include "ResourceComponent.h"
 #include "HealthComponent.h"
 #include "AI/PlayerNoiseComponent.h"
+#include "PlayerAbilityComponent.h"
+#include "PlayerManaComponent.h"
 
 ASetCharacter::ASetCharacter()
 {
@@ -86,8 +88,9 @@ ASetCharacter::ASetCharacter()
 	JumpAnimations = CreateDefaultSubobject<UJumpAnimationComponent>(TEXT("JumpAnimations"));
 
 	HealthComponent = CreateDefaultSubobject<UHealthComponent>(TEXT("HealthComponent"));
-	ManaComponent = CreateDefaultSubobject<UResourceComponent>(TEXT("ManaComponent"));
+	ManaComponent = CreateDefaultSubobject<UPlayerManaComponent>(TEXT("ManaComponent"));
 	NoiseComponent = CreateDefaultSubobject<UPlayerNoiseComponent>(TEXT("NoiseComponent"));
+	PlayerAbilityComponent = CreateDefaultSubobject<UPlayerAbilityComponent>(TEXT("PlayerAbilityComponent"));
 }
 
 void ASetCharacter::BeginPlay()
@@ -124,6 +127,7 @@ void ASetCharacter::UnPossessed()
 	GetWorldTimerManager().ClearTimer(TestAttackTimerHandle);
 	StaffCombat->StopGuard();
 	StaffCombat->CancelAttack();
+	PlayerAbilityComponent->CancelCurrentAbility();
 	StopMoving();
 	ClearLockOn();
 	DodgeSprintReleased();
@@ -133,12 +137,12 @@ void ASetCharacter::UnPossessed()
 
 bool ASetCharacter::CanStartStaffAttack() const
 {
-	return !bIsDead && !bIsHitReacting && Controller && !bIsDodging && !StaffCombat->IsGuarding() && GetCharacterMovement()->IsMovingOnGround();
+	return !bIsDead && !bIsHitReacting && Controller && !bIsDodging && !StaffCombat->IsGuarding() && GetCharacterMovement()->IsMovingOnGround() && !PlayerAbilityComponent->IsCasting();
 }
 
 float ASetCharacter::TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
-	if (bIsDead || !CanBeDamaged() || !FMath::IsFinite(DamageAmount) || DamageAmount <= 0.f)
+	if (bIsDead || !CanBeDamaged() || !FMath::IsFinite(DamageAmount) || DamageAmount <= 0.f || PlayerAbilityComponent->IsInvulnerable())
 	{
 		return 0.f;
 	}
@@ -183,6 +187,7 @@ void ASetCharacter::StartHitReaction()
 	bIsHitReacting = true;
 	StaffCombat->StopGuard();
 	StaffCombat->CancelAttack();
+	PlayerAbilityComponent->InterruptCurrentAbility();
 	DodgeSprintReleased();
 	EndDodge();
 	StopJumping();
@@ -240,6 +245,7 @@ void ASetCharacter::Die()
 	ClearLockOn();
 	GetCharacterMovement()->StopMovementImmediately();
 	GetCharacterMovement()->DisableMovement();
+	PlayerAbilityComponent->CancelCurrentAbility();
 	if (DeathAnimation)
 	{
 		GetMesh()->PlayAnimation(DeathAnimation, false);
@@ -385,6 +391,16 @@ void ASetCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	}
 	StaffCombat->BindInput(EnhancedInput);
 
+	if (HealAction)
+	{
+		EnhancedInput->BindAction(HealAction, ETriggerEvent::Started, this, &ASetCharacter::HealPressed);
+	}
+
+	if (ExecuteAction)
+	{
+		EnhancedInput->BindAction(ExecuteAction, ETriggerEvent::Started, this, &ASetCharacter::ExecutePressed);
+	}
+
 #ifdef DEV_ONLY_KEY_BINDINGS_AVAILABLE
 	if (bEnableDeathTest)
 	{
@@ -431,7 +447,7 @@ void ASetCharacter::DeliverTestAttack()
 
 void ASetCharacter::DodgeSprintPressed()
 {
-	if (bIsDead || bIsHitReacting || bDodgeSprintHeld)
+	if (bIsDead || bIsHitReacting || bDodgeSprintHeld || PlayerAbilityComponent->IsCasting())
 	{
 		return;
 	}
@@ -481,7 +497,7 @@ void ASetCharacter::StopSprinting()
 
 void ASetCharacter::TryJump()
 {
-	if (!bIsDead && !bIsHitReacting && !bIsDodging && !StaffCombat->IsAttacking())
+	if (!bIsDead && !bIsHitReacting && !bIsDodging && !StaffCombat->IsAttacking() && !PlayerAbilityComponent->IsCasting())
 	{
 		StaffCombat->StopGuard();
 		StaffCombat->CancelAttack();
@@ -593,7 +609,7 @@ void ASetCharacter::Move(const FInputActionValue& Value)
 	DesiredMovementDirection = MovementRotation.GetUnitAxis(EAxis::X) * MovementInput.Y +
 		MovementRotation.GetUnitAxis(EAxis::Y) * MovementInput.X;
 	StaffCombat->SetMovementIntent(!DesiredMovementDirection.IsNearlyZero());
-	if (!StaffCombat->IsAttacking())
+	if (!StaffCombat->IsAttacking() && !PlayerAbilityComponent->IsCasting())
 	{
 		AddMovementInput(DesiredMovementDirection, 1.f);
 	}
@@ -997,5 +1013,25 @@ void ASetCharacter::UpdateLockOn(float DeltaTime)
 		const FVector MarkerLocation = TargetPoint + FVector(0.f, 0.f, BoundsExtent.Z + 20.f);
 		DrawDebugSphere(GetWorld(), MarkerLocation, 12.f, 12, FColor::Yellow, false, 0.f, 0, 1.5f);
 	}
+}
+
+AActor* ASetCharacter::GetLockOnTarget() const 
+{
+	return LockOnTarget.Get();
+}
+
+UHealthComponent* ASetCharacter::GetHealthComponent() const 
+{
+	return HealthComponent;
+}
+
+void ASetCharacter::HealPressed() 
+{
+	PlayerAbilityComponent->TryActivateAbility(EPlayerAbilityType::Heal);
+}
+
+void ASetCharacter::ExecutePressed()
+{
+	PlayerAbilityComponent->TryActivateAbility(EPlayerAbilityType::Execute);
 }
 

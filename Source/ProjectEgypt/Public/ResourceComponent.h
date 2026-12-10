@@ -22,6 +22,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Default", meta = (ClampMin = "0.0"))
 	float MaxResourceValue = 100.f;
 
+	UPROPERTY(EditDefaultsOnly, Category = "Default", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float StartingFraction = 1.f;
+
 public:	
 	// Sets default values for this component's properties
 	UResourceComponent();
