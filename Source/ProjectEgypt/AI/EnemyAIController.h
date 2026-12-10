@@ -8,6 +8,7 @@
 
 class UAIPerceptionComponent;
 class UAISenseConfig_Sight;
+class UAISenseConfig_Hearing;
 struct FEnemyAbility;
 
 // the enemy's alert level
@@ -89,6 +90,8 @@ protected:
 	UFUNCTION()
 	void HandleTargetPerceptionUpdated(AActor* Actor, FAIStimulus Stimulus);
 
+	void HandleHeardNoise(AActor* Actor, const FAIStimulus& Stimulus);
+
 	// single place where the state changes
 	void SetAwareness(EEnemyAwareness NewAwareness);
 
@@ -117,6 +120,18 @@ protected:
 	// how long the enemy keeps searching after losing sight before giving up.
 	UPROPERTY(EditDefaultsOnly, Category = "AI|Sight")
 	float ForgetTime = 5.f;
+
+	// the hearing sense settings
+	UPROPERTY(VisibleAnywhere, Category = "AI")
+	TObjectPtr<UAISenseConfig_Hearing> HearingConfig;
+
+	// how far (in cm) the enemy can hear the player
+	UPROPERTY(EditDefaultsOnly, Category = "AI|Hearing") 
+	float HearingRange = 1200.f;
+
+	//how long (in seconds) does enemy remember hearing a noise
+	UPROPERTY(EditDefaultsOnly, Category = "AI|Hearing")
+	float HearingMaxAge = 2.f;
 
 	// walk speed while chasing the player, below the player's walk speed (500) so the player can slowly get away, sprinting (750) loses it fast
 	UPROPERTY(EditDefaultsOnly, Category = "AI|Movement")
@@ -166,15 +181,6 @@ protected:
 	const FEnemyAbility* GetCurrentAbility() const;
 
 private:
-	friend class FEnemyMeleeTest;
-	friend class FEnemyHitReactionTest;
-	friend class FEnemyReactionAnimationTest;
-	friend class FEnemyChaseTest;
-	friend class FEnemyAttackMovementTest;
-	friend class FEnemyComboTest;
-	friend class FEnemyVariantTest;
-	friend class FEnemyLeapTest;
-	friend class FEnemyAbilitySelectionTest;
 	int32 SelectWeightedAbility(float DistanceToTarget, float SelectionFraction) const;
 	void BeginLeapAttack(const FEnemyAbility& Ability);
 	void BeginLeapRise(const FEnemyAbility& Ability);

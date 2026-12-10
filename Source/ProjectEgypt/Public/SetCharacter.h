@@ -13,11 +13,15 @@ class UInputMappingContext;
 class USpringArmComponent;
 class UStaticMeshComponent;
 class UStaffCombatComponent;
+class UJumpAnimationComponent;
 struct FInputActionValue;
 struct FKey;
 
 class UResourceComponent;
 class UHealthComponent;
+class UPlayerNoiseComponent;
+class UPlayerAbilityComponent;
+class UPlayerManaComponent;
 
 UCLASS()
 class PROJECTEGYPT_API ASetCharacter : public ACharacter
@@ -36,6 +40,8 @@ public:
 	void EndGuardMovement();
 	void RefreshMovementFacing();
 	UStaticMeshComponent* GetStaffMesh() const { return Staff; }
+	UPlayerManaComponent* GetManaComponent() const { return ManaComponent; }
+	UStaffCombatComponent* GetStaffCombat() const { return StaffCombat; }
 
 	UFUNCTION(BlueprintCallable, Category = "Death")
 	void Die();
@@ -48,6 +54,11 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Hit Reaction")
 	bool IsHitReacting() const { return bIsHitReacting; }
+
+	AActor* GetLockOnTarget() const;
+
+	UHealthComponent* GetHealthComponent() const;
+
 
 protected:
 	virtual void BeginPlay() override;
@@ -74,8 +85,17 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat")
 	TObjectPtr<UStaffCombatComponent> StaffCombat;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Animation")
+	TObjectPtr<UJumpAnimationComponent> JumpAnimations;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Death")
 	TObjectPtr<UAnimSequence> DeathAnimation;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI")
+	TObjectPtr<UPlayerNoiseComponent> NoiseComponent;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Abilities")
+	TObjectPtr<UPlayerAbilityComponent> PlayerAbilityComponent;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hit Reaction")
 	TObjectPtr<UAnimSequence> DamageAnimation;
@@ -109,6 +129,12 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input", meta = (DisplayName = "Dodge / Sprint Action"))
 	TObjectPtr<UInputAction> SprintAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input", meta = (DisplayName = "Heal"))
+	TObjectPtr<UInputAction> HealAction;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input", meta = (DisplayName = "Execute"))
+	TObjectPtr<UInputAction> ExecuteAction;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	TObjectPtr<UInputAction> LockOnAction;
@@ -225,7 +251,7 @@ protected:
 	UHealthComponent* HealthComponent;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = Default, meta = (AllowPrivateAccess = "true"))
-	UResourceComponent* ManaComponent;
+	UPlayerManaComponent* ManaComponent;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Lock On|Animation")
 	bool bUseLockOnLocomotion = false;
@@ -237,13 +263,6 @@ protected:
 	float LockOnLocomotionPlayRate = 1.f;
 	
 private:
-	friend class FStaffParryTest;
-	friend class FGuardInputTest;
-	friend class FPlayerHitReactionTest;
-	friend class FEnemyLeapTest;
-	friend class FLockOnCameraTest;
-	friend class FLockOnCatchUpTest;
-	friend class FLockOnMovementTest;
 	void StartHitReaction();
 	void EndHitReaction();
 
@@ -276,6 +295,8 @@ private:
 	bool HasLockOnLineOfSight(const AActor* Target) const;
 	FVector GetLockOnTargetPoint(const AActor* Target) const;
 	float GetLockOnAirborneHeight() const;
+	void HealPressed();
+	void ExecutePressed();
 
 	float WalkSpeedBeforeSprint = 0.f;
 	float WalkSpeedBeforeGuard = 0.f;

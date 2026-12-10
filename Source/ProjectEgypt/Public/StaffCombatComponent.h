@@ -146,9 +146,6 @@ public:
 	FStaffHitEvent OnStaffHit;
 
 private:
-	friend class FCombatHealthTest;
-	friend class FCombatHitDetectionTest;
-
 	bool StartStep(int32 StepIndex);
 	float GetStepProgress() const;
 	void FinishCombo(bool bStopAnimation, bool bAllowContinuation = false);
