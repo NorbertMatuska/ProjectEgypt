@@ -10,6 +10,8 @@ class UPlayerManaComponent;
 class UStaffCombatComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnAbilityUnlockedSignature, EPlayerAbilityType, Type);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnAbilityStartedSignature, EPlayerAbilityType, Type, float, CastDuration);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnAbilityEndedSignature, EPlayerAbilityType, Type, bool, bWasCancelled);
 
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
 class PROJECTEGYPT_API UPlayerAbilityComponent : public UActorComponent
@@ -20,12 +22,25 @@ public:
 	// Sets default values for this component's properties
 	UPlayerAbilityComponent();
 
+	void UnlockAbility(EPlayerAbilityType Type);
+
+	UFUNCTION(BlueprintPure, Category = "Abilities")
 	bool IsAbilityUnlocked(EPlayerAbilityType Type) const;
 
-	void UnlockAbility(EPlayerAbilityType Type);
+	UFUNCTION(BlueprintPure, Category = "Abilities")
+	bool CanActivateAbility(EPlayerAbilityType Type) const;
+
+	UFUNCTION(BlueprintPure, Category = "Abilities")
+	bool IsCasting() const;
 
 	UPROPERTY(BlueprintAssignable, Category = "Abilities")
 	FOnAbilityUnlockedSignature OnAbilityUnlocked;
+
+	UPROPERTY(BlueprintAssignable, Category = "Abilities")
+	FOnAbilityStartedSignature OnAbilityStarted;
+
+	UPROPERTY(BlueprintAssignable, Category = "Abilities")
+	FOnAbilityEndedSignature OnAbilityEnded;
 
 	UFUNCTION(BlueprintCallable, Category = "Abilities")
 	void TryActivateAbility(EPlayerAbilityType Type);
@@ -33,8 +48,6 @@ public:
 	void CancelCurrentAbility();
 
 	void InterruptCurrentAbility();
-
-	bool IsCasting() const;
 
 	bool IsInvulnerable() const;
 
@@ -68,8 +81,6 @@ private:
 	TObjectPtr<UAnimMontage> CastMontage;
 
 	TWeakObjectPtr<AActor> AbilityTarget;
-
-	bool CanActivateAbility(EPlayerAbilityType Type) const;
 
 	EPlayerAbilityType CurrentAbility = EPlayerAbilityType::None;
 
