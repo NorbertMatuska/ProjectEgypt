@@ -11,6 +11,7 @@
 #include "Animation/AnimSequence.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "HealthComponent.h"
+#include "JumpAnimationComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "SetCharacter.h"
 #include "Engine/World.h"
@@ -35,6 +36,7 @@ AEnemyCharacter::AEnemyCharacter()
 	AIControllerClass = AEnemyAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	HealthComponent = CreateDefaultSubobject<UHealthComponent>(TEXT("HealthComponent"));
+	JumpAnimations = CreateDefaultSubobject<UJumpAnimationComponent>(TEXT("JumpAnimations"));
 
 	OverheadWidget = CreateDefaultSubobject<UWidgetComponent>(TEXT("OverheadWidget"));
 	OverheadWidget->SetupAttachment(GetRootComponent());
@@ -289,8 +291,16 @@ void AEnemyCharacter::ReactToPerfectParry()
 	}
 	if (!bIsDead)
 	{
-		NextHitReactionAllowedTime = GetWorld()->GetTimeSeconds() + GetHitReactionDuration() + FMath::Max(0.f, HitReactionImmunity);
+		const float Duration = GetPerfectParryStaggerDuration();
+		NextHitReactionAllowedTime = GetWorld()->GetTimeSeconds() + Duration + FMath::Max(0.f, HitReactionImmunity);
 		OnHitReaction();
+		if (UAnimInstance* Anim = GetMesh()->GetAnimInstance(); Anim && HitReactionMontage && DamageAnimation)
+		{
+			// stretch the existing damage animation across the stagger opening
+			Anim->Montage_SetPlayRate(HitReactionMontage, FMath::Max(0.01f, DamageAnimation->GetPlayLength() / Duration));
+			GetWorldTimerManager().SetTimer(HitReactionAnimationTimer, this,
+				&AEnemyCharacter::StopHitReactionAnimation, Duration, false);
+		}
 	}
 }
 

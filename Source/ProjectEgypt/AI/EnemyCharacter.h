@@ -10,6 +10,7 @@
 class UStaticMeshComponent;
 class UHealthComponent;
 class UAnimSequence;
+class UJumpAnimationComponent;
 
 //Base class for enemy
 UCLASS()
@@ -27,6 +28,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "AI|Death")
 	bool IsDead() const { return bIsDead; }
 	float GetHitReactionDuration() const { return FMath::Max(0.05f, HitReactionDuration); }
+	float GetPerfectParryStaggerDuration() const { return FMath::Max(0.05f, PerfectParryStaggerDuration); }
 	void ReactToPerfectParry();
 
 	UFUNCTION(BlueprintPure, Category = "AI|Combat")
@@ -73,6 +75,9 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI|Health")
 	TObjectPtr<UHealthComponent> HealthComponent;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Animation")
+	TObjectPtr<UJumpAnimationComponent> JumpAnimations;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Death")
 	TObjectPtr<UAnimSequence> DeathAnimation;
 
@@ -84,6 +89,9 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Hit Reaction", meta = (ClampMin = "0.0", Units = "s"))
 	float HitReactionImmunity = 1.f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Hit Reaction", meta = (ClampMin = "0.05", Units = "s"))
+	float PerfectParryStaggerDuration = 2.f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Hit Reaction")
 	FName HitReactionSlot = NAME_None;

@@ -1,4 +1,5 @@
 #include "AI/EnemyAIController.h"
+#include "JumpAnimationComponent.h"
 #include "AI/EnemyCharacter.h"
 #include "SetCharacter.h"
 #include "ProjectEgypt.h"
@@ -725,7 +726,11 @@ void AEnemyAIController::BeginLeapTravel(const FEnemyAbility& Ability)
 	AbilityPhase = EAbilityPhase::Leaping;
 	PhaseTimeRemaining = TravelTime + 2.f;
 	Enemy->LaunchCharacter(Velocity, true, true);
-	Enemy->PlayAnimMontage(Ability.Montage, Ability.GetPlayRate());
+	const UJumpAnimationComponent* JumpAnimations = Enemy->FindComponentByClass<UJumpAnimationComponent>();
+	if (!JumpAnimations || !JumpAnimations->HasAirborneAnimations())
+	{
+		Enemy->PlayAnimMontage(Ability.Montage, Ability.GetPlayRate());
+	}
 }
 
 void AEnemyAIController::TickLeapAttack(float DeltaSeconds, const FEnemyAbility& Ability)
@@ -1029,9 +1034,11 @@ void AEnemyAIController::NotifyParried() {
 			}
 			if (AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn()))
 			{
-				Enemy->OnAbilityInterrupted(*Ability);
-				PhaseTimeRemaining = FMath::Max(PhaseTimeRemaining, Enemy->GetHitReactionDuration());
-				Enemy->ReactToPerfectParry();
+				// the last deflection opens a fixed window; hits cannot keep resetting it
+				if (TryStartHitReaction(Enemy->GetPerfectParryStaggerDuration()))
+				{
+					Enemy->ReactToPerfectParry();
+				}
 			}
 		}
 	}
