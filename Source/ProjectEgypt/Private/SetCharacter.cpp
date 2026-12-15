@@ -119,6 +119,7 @@ void ASetCharacter::Tick(float DeltaTime)
 	UpdateLockOn(DeltaTime);
 	UpdateLockOnCameraFraming(DeltaTime);
 	UpdateLockOnLocomotion(DeltaTime);
+	UpdateCombatMusic(DeltaTime);
 }
 
 void ASetCharacter::UnPossessed()
@@ -250,6 +251,11 @@ void ASetCharacter::Die()
 	{
 		GetMesh()->PlayAnimation(DeathAnimation, false);
 	}
+}
+
+void ASetCharacter::Threaten()
+{
+	TimeUntilCombatMusicEnd = std::max(TimeUntilCombatMusicEnd, CombatMusicTrailoff);
 }
 
 void ASetCharacter::PrepareForStaffAttack()
@@ -1015,6 +1021,11 @@ void ASetCharacter::UpdateLockOn(float DeltaTime)
 	}
 }
 
+void ASetCharacter::UpdateCombatMusic(float DeltaTime) {
+	TimeUntilCombatMusicEnd -= DeltaTime;
+	TimeUntilCombatMusicEnd = std::max(0.0f, TimeUntilCombatMusicEnd);
+}
+
 AActor* ASetCharacter::GetLockOnTarget() const 
 {
 	return LockOnTarget.Get();
@@ -1034,4 +1045,3 @@ void ASetCharacter::ExecutePressed()
 {
 	PlayerAbilityComponent->TryActivateAbility(EPlayerAbilityType::Execute);
 }
-

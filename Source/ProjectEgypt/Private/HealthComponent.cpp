@@ -3,6 +3,7 @@
 
 #include "HealthComponent.h"
 #include "GameFramework/Actor.h"
+#include <Kismet/GameplayStatics.h>
 
 void UHealthComponent::BeginPlay()
 {
@@ -25,6 +26,7 @@ void UHealthComponent::HandleDamage(AActor* DamagedActor, float Damage, const UD
 	if (FMath::IsFinite(Damage) && Damage > 0.f && GetResourceValue() > 0.f)
 	{
 		UpdateResourceValue(-Damage);
+		UGameplayStatics::PlaySoundAtLocation(this, HitSound, DamagedActor->GetActorLocation(), 1.0f, 1.0f);
 	}
 }
 
