@@ -56,6 +56,8 @@ void UPlayerAbilityComponent::TryActivateAbility(EPlayerAbilityType Type)
 
 	PlayerAbilityCooldowns.Add(CurrentAbility, GetWorld()->GetTimeSeconds() + Ability->Cooldown);
 
+	OnAbilityStarted.Broadcast(Type, Ability->CastDuration);
+
 	if (Ability->CastDuration <= 0) 
 	{
 		FinishCurrentAbility();
@@ -156,14 +158,18 @@ void UPlayerAbilityComponent::FinishCurrentAbility()
 		}
 	}
 	AbilityTarget = nullptr;
+	OnAbilityEnded.Broadcast(CurrentAbilityType, false);
 }
 
 void UPlayerAbilityComponent::CancelCurrentAbility()
 {
 	GetWorld()->GetTimerManager().ClearTimer(CastTimerHandle);
+	EPlayerAbilityType CurrentAbilityType = CurrentAbility;
 	CurrentAbility = EPlayerAbilityType::None;
 	StopCastAnimation();
 	AbilityTarget = nullptr;
+	if (CurrentAbilityType == EPlayerAbilityType::None) return;
+	OnAbilityEnded.Broadcast(CurrentAbilityType, true);
 }
 
 void UPlayerAbilityComponent::InterruptCurrentAbility() 
