@@ -55,10 +55,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Hit Reaction")
 	bool IsHitReacting() const { return bIsHitReacting; }
 
+	// causes combat layer of music to play for some time
+	UFUNCTION(BlueprintCallable)
+	void Threaten();
+
 	AActor* GetLockOnTarget() const;
 
 	UHealthComponent* GetHealthComponent() const;
-
 
 protected:
 	virtual void BeginPlay() override;
@@ -261,6 +264,9 @@ protected:
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Lock On|Animation")
 	float LockOnLocomotionPlayRate = 1.f;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly)
+	float TimeUntilCombatMusicEnd = 0.0f;
 	
 private:
 	void StartHitReaction();
@@ -295,6 +301,7 @@ private:
 	bool HasLockOnLineOfSight(const AActor* Target) const;
 	FVector GetLockOnTargetPoint(const AActor* Target) const;
 	float GetLockOnAirborneHeight() const;
+	void UpdateCombatMusic(float DeltaTime);
 	void HealPressed();
 	void ExecutePressed();
 
@@ -325,4 +332,5 @@ private:
 	TWeakObjectPtr<AActor> CameraTrackedTarget;
 	FVector PreviousCameraTargetPoint = FVector::ZeroVector;
 	float LockOnCameraCatchUpBlend = 0.f;
+	float CombatMusicTrailoff = 5.0f;
 };
