@@ -129,7 +129,8 @@ void ASetCharacter::Tick(float DeltaTime)
 	UpdateLockOnCameraFraming(DeltaTime);
 	UpdateLockOnLocomotion(DeltaTime);
 	UpdateCombatMusic(DeltaTime);
-	UpdateExecuteCamera(DeltaTime);
+	// keep the execute camera smooth during its time slowdown
+	UpdateExecuteCamera(GetWorld()->GetTime().GetDeltaRealTimeSeconds());
 }
 
 void ASetCharacter::UnPossessed()
@@ -588,7 +589,7 @@ void ASetCharacter::DeliverTestAttack()
 
 void ASetCharacter::DodgeSprintPressed()
 {
-	if (bIsDead || bIsHitReacting || bDodgeSprintHeld || PlayerAbilityComponent->IsCasting())
+	if (bIsDead || bIsHitReacting || bDodgeSprintHeld || PlayerAbilityComponent->BlocksMovement())
 	{
 		return;
 	}
@@ -659,6 +660,7 @@ void ASetCharacter::StartDodge()
 	StaffCombat->StopGuard();
 	StaffCombat->CancelAttack();
 	FVector DodgeDirection = DesiredMovementDirection.GetSafeNormal2D();
+	if (PlayerAbilityComponent->IsMobileCasting()) PlayerAbilityComponent->CancelCurrentAbility();
 	if (DodgeDirection.IsNearlyZero())
 	{
 		DodgeDirection = GetPendingMovementInputVector().GetSafeNormal2D();
@@ -751,7 +753,7 @@ void ASetCharacter::Move(const FInputActionValue& Value)
 	DesiredMovementDirection = MovementRotation.GetUnitAxis(EAxis::X) * MovementInput.Y +
 		MovementRotation.GetUnitAxis(EAxis::Y) * MovementInput.X;
 	StaffCombat->SetMovementIntent(!DesiredMovementDirection.IsNearlyZero());
-	if (!StaffCombat->IsAttacking() && !PlayerAbilityComponent->IsCasting())
+	if (!StaffCombat->IsAttacking() && !PlayerAbilityComponent->BlocksMovement())
 	{
 		AddMovementInput(DesiredMovementDirection, 1.f);
 	}

@@ -13,6 +13,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/SkeletalMesh.h"
 #include "Materials/MaterialInterface.h"
+#include "NiagaraComponent.h"
 #include "Engine/World.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
@@ -82,8 +83,11 @@ ASnakeBoss::ASnakeBoss()
 	SpitCharge->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	SpitCharge->SetRelativeScale3D(FVector(0.15f));
 	SpitCharge->SetVisibility(false);
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Sphere(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-	SpitCharge->SetStaticMesh(Sphere.Object);
+	SpitCharge->SetHiddenInGame(true);
+	SpitChargeEffect = CreateDefaultSubobject<UNiagaraComponent>(TEXT("SpitChargeEffect"));
+	SpitChargeEffect->SetupAttachment(HeadHitbox);
+	SpitChargeEffect->SetAbsolute(false, true, true);
+	SpitChargeEffect->SetAutoActivate(false);
 	OverheadWidget->SetupAttachment(HeadHitbox);
 	OverheadWidget->SetAbsolute(false, false, true);
 	OverheadWidget->SetRelativeLocation(FVector(0.f, 0.f, 110.f));
@@ -96,7 +100,7 @@ void ASnakeBoss::OnConstruction(const FTransform& Transform)
 	HeadHitbox->ComponentTags.AddUnique(TEXT("LockOnPoint"));
 	HeadHitbox->SetWorldScale3D(FVector::OneVector);
 	ConfigureCollision();
-	if (SpitMaterial) SpitCharge->SetMaterial(0, SpitMaterial);
+	SpitCharge->SetVisibility(false);
 }
 
 void ASnakeBoss::BeginPlay()
@@ -115,6 +119,7 @@ void ASnakeBoss::BeginPlay()
 
 void ASnakeBoss::EndPlay(const EEndPlayReason::Type Reason)
 {
+	UpdateSpitCharge(false);
 	RemoveBossHUD();
 	ClearSpit();
 	Super::EndPlay(Reason);
@@ -197,13 +202,12 @@ void ASnakeBoss::Tick(float DeltaSeconds)
 	}
 	if (Action == ESnakeBossAction::Spit && !bReleased)
 	{
-		SpitCharge->SetWorldLocation(GetMouthLocation());
-		SpitCharge->SetWorldScale3D(FVector(FMath::Lerp(0.1f, 0.3f, FMath::Clamp(ActionTime / FMath::Max(0.01f, ReleaseTime), 0.f, 1.f))));
+		UpdateSpitCharge(true, FMath::Lerp(0.5f, 1.25f, FMath::Clamp(ActionTime / FMath::Max(0.01f, ReleaseTime), 0.f, 1.f)));
 	}
 	if (!bReleased && ActionTime >= ReleaseTime)
 	{
 		bReleased = true;
-		SpitCharge->SetVisibility(false);
+		UpdateSpitCharge(false);
 		if (Action == ESnakeBossAction::Bite) ResolveBite(Target);
 		else if (Action == ESnakeBossAction::Spit) ReleaseSpit(Target);
 		if (bIsDead || Action == ESnakeBossAction::Staggered || Action == ESnakeBossAction::PhaseTransition) return;
@@ -279,7 +283,7 @@ void ASnakeBoss::StartAction(ESnakeBossAction NewAction, bool bCombo)
 	GetMesh()->bPauseAnims = false;
 	GetMesh()->PlayAnimation(Clip, false);
 	GetMesh()->SetPlayRate(PlayRate);
-	SpitCharge->SetVisibility(!bBite);
+	UpdateSpitCharge(!bBite, 0.5f);
 }
 
 void ASnakeBoss::StartPoisonRain()
@@ -299,7 +303,7 @@ void ASnakeBoss::StartPoisonRain()
 	GetMesh()->PlayAnimation(BiteAnimation, false);
 	GetMesh()->SetPlayRate(0.f);
 	GetMesh()->SetPosition(0.f, false);
-	SpitCharge->SetVisibility(true);
+	UpdateSpitCharge(true, 0.8f);
 }
 
 void ASnakeBoss::UpdatePoisonRain(ASetCharacter* Target)
@@ -326,9 +330,7 @@ void ASnakeBoss::UpdatePoisonRain(ASetCharacter* Target)
 		Position = Pose % 2 == 0 ? LoopStart : LoopEnd;
 	}
 	if (ActionTime < RainEnd) GetMesh()->SetPosition(Position, false);
-	SpitCharge->SetWorldLocation(GetMouthLocation());
-	SpitCharge->SetWorldScale3D(FVector(0.2f));
-	SpitCharge->SetVisibility(ActionTime < RainEnd);
+	UpdateSpitCharge(ActionTime < RainEnd, 0.8f);
 	while (ActionTime >= NextRainWaveTime && NextRainWaveTime < RainEnd)
 	{
 		SpawnRainWave(Target);
@@ -352,6 +354,7 @@ void ASnakeBoss::SpawnRainWave(ASetCharacter* Target)
 	{
 		FSnakeSpitSettings VisualSettings = SpitSettings;
 		VisualSettings.GravityScale = 0.f;
+		SkySpit->SetFlightEffects(SpitHeadEffect, SpitTrailEffect, SpitHeadScale);
 		SkySpit->Launch(FVector(0.f, 0.f, 1200.f), VisualSettings, false, SpitMaterial, nullptr, true);
 		ActiveSpit.Add(SkySpit);
 	}
@@ -372,6 +375,7 @@ void ASnakeBoss::MarkRainPuddle(const FVector& Location)
 	{
 		ActiveSpit.Add(Puddle);
 		PendingPatternImpacts.Add(Puddle);
+		Puddle->SetPuddleEffect(SpitPuddleEffect);
 		Puddle->WarnPuddle(Floor.ImpactPoint, SpitSettings, RainWarningDuration, SpitMaterial, SpitImpactEffect);
 	}
 }
@@ -401,7 +405,7 @@ void ASnakeBoss::BeginRecovery(float MinimumDuration, int32 CounterHits, float A
 	RecoveryEndsAt = GetWorld()->GetTimeSeconds() + ActionDuration;
 	bBiteSpitPending = false;
 	bPatternEmissionFinished = false;
-	SpitCharge->SetVisibility(false);
+	UpdateSpitCharge(false);
 }
 
 void ASnakeBoss::TryBeginPatternRecovery()
@@ -428,7 +432,7 @@ void ASnakeBoss::ReturnToIdle()
 	bSpitIsCombo = false;
 	bPatternEmissionFinished = false;
 	PendingPatternImpacts.Reset();
-	SpitCharge->SetVisibility(false);
+	UpdateSpitCharge(false);
 	PlayIdleAnimation(false);
 }
 
@@ -539,10 +543,28 @@ void ASnakeBoss::ReleaseSpit(ASetCharacter* Target)
 	{
 		ActiveSpit.Add(Spit);
 		PendingPatternImpacts.Add(Spit);
+		Spit->SetFlightEffects(SpitHeadEffect, SpitTrailEffect, SpitHeadScale);
+		Spit->SetPuddleEffect(SpitPuddleEffect);
 		Spit->Launch(Velocity, SpitSettings, CurrentPhase >= 2, SpitMaterial, SpitImpactEffect);
 	}
 	bPatternEmissionFinished = true;
 	TryBeginPatternRecovery();
+}
+
+void ASnakeBoss::UpdateSpitCharge(bool bActive, float Scale)
+{
+	SpitCharge->SetVisibility(false);
+	SpitCharge->SetHiddenInGame(true);
+	if (!bActive || !SpitHeadEffect)
+	{
+		SpitChargeEffect->DeactivateImmediate();
+		return;
+	}
+	if (SpitChargeEffect->GetAsset() != SpitHeadEffect) SpitChargeEffect->SetAsset(SpitHeadEffect);
+	SpitChargeEffect->SetWorldLocation(GetMouthLocation());
+	SpitChargeEffect->SetWorldScale3D(FVector(FMath::Max(0.01f, Scale)));
+	// keep the charge running while its size changes
+	if (!SpitChargeEffect->IsActive()) SpitChargeEffect->Activate(true);
 }
 
 bool ASnakeBoss::IsInParryWindow() const
@@ -565,7 +587,7 @@ void ASnakeBoss::Die()
 	if (bIsDead) return;
 	bBiteSpitPending = false;
 	ClearSpit();
-	SpitCharge->SetVisibility(false);
+	UpdateSpitCharge(false);
 	SetDisplayedHealth(0.f);
 	if (CurrentPhase < FMath::Clamp(PhaseCount, 1, 3))
 	{

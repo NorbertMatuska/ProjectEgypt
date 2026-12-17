@@ -10,6 +10,8 @@ class UInstancedStaticMeshComponent;
 class UProjectileMovementComponent;
 class UMaterialInterface;
 class UNiagaraSystem;
+class UNiagaraComponent;
+class USceneComponent;
 class ASetCharacter;
 
 USTRUCT(BlueprintType)
@@ -32,6 +34,8 @@ class PROJECTEGYPT_API ASnakeSpitProjectile : public AActor
 	GENERATED_BODY()
 public:
 	ASnakeSpitProjectile();
+	void SetFlightEffects(UNiagaraSystem* Head, UNiagaraSystem* Trail, const FVector& HeadScale);
+	void SetPuddleEffect(UNiagaraSystem* Effect);
 	void Launch(const FVector& Velocity, const FSnakeSpitSettings& Settings, bool bLeavePuddle, UMaterialInterface* Material, UNiagaraSystem* ImpactEffect, bool bVisualOnly = false);
 	void WarnPuddle(const FVector& Location, const FSnakeSpitSettings& Settings, float Delay, UMaterialInterface* Material, UNiagaraSystem* ImpactEffect);
 	bool ContainsPlayer(const ASetCharacter* Player) const;
@@ -42,17 +46,23 @@ protected:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Visual;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UInstancedStaticMeshComponent> WarningRing;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UProjectileMovementComponent> Movement;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UNiagaraComponent> FlightEffect;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UNiagaraComponent> PuddleEffect;
 private:
 	UFUNCTION() void HandleHit(UPrimitiveComponent* HitComponent, AActor* OtherActor, UPrimitiveComponent* OtherComponent, FVector NormalImpulse, const FHitResult& Hit);
 	UFUNCTION() void HandleOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComponent, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& Hit);
-	void Impact(const FVector& Location);
+	void Impact(const FVector& Location, const FVector& Normal = FVector::UpVector, USceneComponent* Surface = nullptr, FName Bone = NAME_None);
 	void FinishWarning();
 	void DamagePuddle();
+	void StopFlightEffects(bool bFinishTrail);
 	FSnakeSpitSettings SpitSettings;
 	UPROPERTY(Transient) TObjectPtr<UNiagaraSystem> ImpactVFX;
+	UPROPERTY(Transient) TObjectPtr<UNiagaraSystem> TrailVFX;
+	TWeakObjectPtr<UNiagaraComponent> ActiveTrail;
 	FTimerHandle PuddleTimer;
 	FTimerHandle WarningTimer;
 	FVector WarningPoint = FVector::ZeroVector;
+	FVector LaunchVelocity = FVector::ZeroVector;
 	bool bCreatesPuddle = false;
 	bool bHasImpacted = false;
 	FVector GroundPoint = FVector::ZeroVector;

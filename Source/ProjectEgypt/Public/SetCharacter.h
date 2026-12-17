@@ -123,11 +123,11 @@ protected:
 	FLinearColor PoisonFlashColor = FLinearColor(0.05f, 0.65f, 0.02f);
 
 	UPROPERTY(EditDefaultsOnly, Category = "Combat|Execute Camera", meta = (ClampMin = "0", ClampMax = "60"))
-	float ExecuteCameraZoomAmount = 36.f;
+	float ExecuteCameraZoomAmount = 24.f;
 	UPROPERTY(EditDefaultsOnly, Category = "Combat|Execute Camera", meta = (ClampMin = "0.01", Units = "s"))
-	float ExecuteCameraBlendInTime = 0.25f;
+	float ExecuteCameraBlendInTime = 0.45f;
 	UPROPERTY(EditDefaultsOnly, Category = "Combat|Execute Camera", meta = (ClampMin = "0.01", Units = "s"))
-	float ExecuteCameraBlendOutTime = 0.4f;
+	float ExecuteCameraBlendOutTime = 0.65f;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Hit Reaction")
 	bool bIsHitReacting = false;
