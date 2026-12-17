@@ -121,4 +121,11 @@ private:
 
 	void StopCastAnimation();
 
+	UPROPERTY(EditAnywhere, meta = (AllowPrivateAccess = "true"))
+	USoundBase* SoundSpellHeal;
+	UPROPERTY(EditAnywhere, meta = (AllowPrivateAccess = "true"))
+	USoundBase* SoundSpellExecute;
+	UPROPERTY(EditAnywhere, meta = (AllowPrivateAccess = "true"))
+	USoundBase* SoundSpellFireball;
+
 };
