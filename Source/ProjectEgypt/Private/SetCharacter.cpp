@@ -384,7 +384,7 @@ void ASetCharacter::Die()
 	}
 }
 
-void ASetCharacter::Threaten()
+void ASetCharacter::MusicThreaten()
 {
 	TimeUntilCombatMusicEnd = std::max(TimeUntilCombatMusicEnd, CombatMusicTrailoff);
 }

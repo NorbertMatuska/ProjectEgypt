@@ -162,6 +162,7 @@ void ASnakeBoss::Tick(float DeltaSeconds)
 	}
 	bEngaged = true;
 	CreateBossHUD(Target);
+	Target->MusicThreaten();
 	if (Action == ESnakeBossAction::Recovering)
 	{
 		ActionTime += DeltaSeconds;

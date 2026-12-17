@@ -63,7 +63,7 @@ public:
 
 	// causes combat layer of music to play for some time
 	UFUNCTION(BlueprintCallable)
-	void Threaten();
+	void MusicThreaten();
 
 	AActor* GetLockOnTarget() const;
 
@@ -378,5 +378,5 @@ private:
 	TWeakObjectPtr<AActor> CameraTrackedTarget;
 	FVector PreviousCameraTargetPoint = FVector::ZeroVector;
 	float LockOnCameraCatchUpBlend = 0.f;
-	float CombatMusicTrailoff = 5.0f;
+	float CombatMusicTrailoff = 1.0f;
 };
