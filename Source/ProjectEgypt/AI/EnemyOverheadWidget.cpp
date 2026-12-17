@@ -63,6 +63,12 @@ void UEnemyOverheadWidget::HandleHealthChanged(float NewHealth, float MaxHealth)
 
 void UEnemyOverheadWidget::HandleDepleted()
 {
+	// a boss can refill its health when the next phase begins
+	if (BoundHealth.IsValid() && BoundHealth->GetResourceValue() > 0.f)
+	{
+		HandleHealthChanged(BoundHealth->GetResourceValue(), BoundHealth->GetMaxResourceValue());
+		return;
+	}
 	bDead = true;
 	HealthBar->SetVisibility(ESlateVisibility::Hidden);
 	HideAwarenessIcon();

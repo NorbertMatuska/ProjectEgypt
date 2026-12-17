@@ -23,10 +23,12 @@ public:
 	virtual float TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 
 	UFUNCTION(BlueprintCallable, Category = "AI|Death")
-	void Die();
+	virtual void Die();
 
 	UFUNCTION(BlueprintPure, Category = "AI|Death")
 	bool IsDead() const { return bIsDead; }
+	virtual bool CanBeExecuted() const { return !bIsDead; }
+	virtual FVector GetCombatTargetLocation() const { return GetActorLocation(); }
 	float GetHitReactionDuration() const { return FMath::Max(0.05f, HitReactionDuration); }
 	float GetPerfectParryStaggerDuration() const { return FMath::Max(0.05f, PerfectParryStaggerDuration); }
 	void ReactToPerfectParry();
@@ -58,12 +60,12 @@ public:
 	// for the player's parry code: true while this enemy's ability is in its Active phase, so a parry right now counts
 	// false when the enemy isn't attacking or isn't controlled by an AEnemyAIController
 	UFUNCTION(BlueprintPure, Category = "AI|Combat")
-	bool IsInParryWindow() const;
+	virtual bool IsInParryWindow() const;
 
 	// for the player's parry code: call this when the player parried this enemy, the current ability then won't hit
 	// does nothing outside the parry window, so it's safe to call any time
 	UFUNCTION(BlueprintCallable, Category = "AI|Combat")
-	void NotifyParried();
+	virtual void NotifyParried();
 
 	UPROPERTY(VisibleAnywhere, Category = "AI|Widgets")
 	TObjectPtr<UWidgetComponent> OverheadWidget;

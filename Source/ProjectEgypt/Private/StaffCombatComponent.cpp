@@ -161,6 +161,7 @@ EStaffDefenseResult UStaffCombatComponent::ResolveIncomingAttack(const FVector& 
 		{
 			Enemy->NotifyParried();
 		}
+		UGameplayStatics::PlaySoundAtLocation(this, ParrySound, Character->GetActorLocation(), 1.0f, 1.0f);
 	}
 	if (Result != EStaffDefenseResult::Unblocked)
 	{
@@ -382,12 +383,14 @@ void UStaffCombatComponent::TraceForwardHits()
 		{
 			continue;
 		}
-		const FVector ToTarget = (Target->GetActorLocation() - Origin).GetSafeNormal2D();
+		const AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(Target);
+		const FVector TargetPoint = Enemy ? Enemy->GetCombatTargetLocation() : Target->GetActorLocation();
+		const FVector ToTarget = (TargetPoint - Origin).GetSafeNormal2D();
 		if (!ToTarget.IsNearlyZero() && FVector::DotProduct(Forward, ToTarget) < MinFacingDot)
 		{
 			continue;
 		}
-		ProcessHit(FHitResult(Target, Overlap.GetComponent(), Target->GetActorLocation(), -ToTarget));
+		ProcessHit(FHitResult(Target, Overlap.GetComponent(), TargetPoint, -ToTarget));
 	}
 	if (bShowCombatDebug)
 	{

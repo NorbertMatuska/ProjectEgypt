@@ -204,6 +204,11 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 			{
 				ChaseTarget();
 			}
+
+			if (ASetCharacter* Player = Cast<ASetCharacter>(Target))
+			{
+				Player->Threaten();
+			}
 		}
 		break;
 

@@ -10,7 +10,8 @@ enum class EPlayerAbilityType : uint8
 {
 	None,
 	Heal,
-	Execute
+	Execute,
+	Fireball
 };
 
 USTRUCT(BlueprintType)
