@@ -8,6 +8,9 @@
 class ASetCharacter;
 class UPlayerManaComponent;
 class UStaffCombatComponent;
+class ULocalPlayer;
+class SWidget;
+class APlayerFireballProjectile;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnAbilityUnlockedSignature, EPlayerAbilityType, Type);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnAbilityStartedSignature, EPlayerAbilityType, Type, float, CastDuration);
@@ -21,24 +24,17 @@ class PROJECTEGYPT_API UPlayerAbilityComponent : public UActorComponent
 public:
 	// Sets default values for this component's properties
 	UPlayerAbilityComponent();
-
-	void UnlockAbility(EPlayerAbilityType Type);
+	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 	UFUNCTION(BlueprintPure, Category = "Abilities")
 	bool IsAbilityUnlocked(EPlayerAbilityType Type) const;
 
-	UFUNCTION(BlueprintPure, Category = "Abilities")
-	bool CanActivateAbility(EPlayerAbilityType Type) const;
-
-	UFUNCTION(BlueprintPure, Category = "Abilities")
-	bool IsCasting() const;
+	void UnlockAbility(EPlayerAbilityType Type);
 
 	UPROPERTY(BlueprintAssignable, Category = "Abilities")
 	FOnAbilityUnlockedSignature OnAbilityUnlocked;
-
 	UPROPERTY(BlueprintAssignable, Category = "Abilities")
 	FOnAbilityStartedSignature OnAbilityStarted;
-
 	UPROPERTY(BlueprintAssignable, Category = "Abilities")
 	FOnAbilityEndedSignature OnAbilityEnded;
 
@@ -49,11 +45,24 @@ public:
 
 	void InterruptCurrentAbility();
 
+	UFUNCTION(BlueprintPure, Category = "Abilities")
+	bool IsCasting() const;
+
 	bool IsInvulnerable() const;
+
+	UFUNCTION(BlueprintPure, Category = "Abilities")
+	bool CanActivateAbility(EPlayerAbilityType Type) const;
+
+	UFUNCTION(BlueprintPure, Category = "Abilities")
+	float GetCooldownRemaining(EPlayerAbilityType Type) const;
+
+	UFUNCTION(BlueprintPure, Category = "Abilities")
+	float GetCastProgress(EPlayerAbilityType Type) const;
 
 protected:
 	// Called when the game starts
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Abilities")
 	TMap<EPlayerAbilityType, FPlayerAbility> Abilities;
@@ -66,6 +75,14 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Heal")
 	float HealAmount = 30.f;
+	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Fireball")
+	TSubclassOf<APlayerFireballProjectile> FireballProjectileClass;
+	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Fireball", meta = (ClampMin = "0"))
+	float FireballDamage = 40.f;
+	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Fireball", meta = (ClampMin = "100", Units = "cm/s"))
+	float FireballSpeed = 1600.f;
+	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Fireball", meta = (ClampMin = "0"))
+	float FireballGravityScale = 0.35f;
 
 private:
 	UPROPERTY(Transient)
@@ -82,6 +99,11 @@ private:
 
 	TWeakObjectPtr<AActor> AbilityTarget;
 
+	void CreateAbilityHUD();
+	void RemoveAbilityHUD();
+	TSharedPtr<SWidget> AbilityHUD;
+	TWeakObjectPtr<ULocalPlayer> HUDPlayer;
+
 	EPlayerAbilityType CurrentAbility = EPlayerAbilityType::None;
 
 	TMap<EPlayerAbilityType, float> PlayerAbilityCooldowns;
@@ -95,6 +117,7 @@ private:
 	void ApplyAbilityEffectHeal();
 
 	void ApplyAbilityEffectExecute();
+	void ApplyAbilityEffectFireball();
 
 	void StopCastAnimation();
 

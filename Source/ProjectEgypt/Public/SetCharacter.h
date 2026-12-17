@@ -6,6 +6,7 @@
 #include "SetCharacter.generated.h"
 
 class UCameraComponent;
+class APlayerCameraManager;
 class UAnimSequence;
 class UAnimMontage;
 class UInputAction;
@@ -16,6 +17,7 @@ class UStaffCombatComponent;
 class UJumpAnimationComponent;
 struct FInputActionValue;
 struct FKey;
+enum class EPlayerAbilityType : uint8;
 
 class UResourceComponent;
 class UHealthComponent;
@@ -32,6 +34,7 @@ public:
 	ASetCharacter();
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void Tick(float DeltaTime) override;
+	virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
 	virtual void UnPossessed() override;
 	virtual float TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 	bool CanStartStaffAttack() const;
@@ -39,6 +42,9 @@ public:
 	void BeginGuardMovement();
 	void EndGuardMovement();
 	void RefreshMovementFacing();
+	void BeginExecuteCamera();
+	void EndExecuteCamera();
+	FText GetAbilityKeyText(EPlayerAbilityType Type) const;
 	UStaticMeshComponent* GetStaffMesh() const { return Staff; }
 	UPlayerManaComponent* GetManaComponent() const { return ManaComponent; }
 	UStaffCombatComponent* GetStaffCombat() const { return StaffCombat; }
@@ -65,6 +71,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Camera")
@@ -106,6 +113,22 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hit Reaction", meta = (ClampMin = "0.05", Units = "s"))
 	float HitReactionDuration = 0.5f;
 
+	UPROPERTY(EditDefaultsOnly, Category = "Combat|Poison Feedback", meta = (ClampMin = "0", ClampMax = "0.35"))
+	float PoisonFlashStrength = 0.18f;
+	UPROPERTY(EditDefaultsOnly, Category = "Combat|Poison Feedback", meta = (ClampMin = "0.01"))
+	float PoisonFlashFadeIn = 0.06f;
+	UPROPERTY(EditDefaultsOnly, Category = "Combat|Poison Feedback", meta = (ClampMin = "0.01"))
+	float PoisonFlashFadeOut = 0.4f;
+	UPROPERTY(EditDefaultsOnly, Category = "Combat|Poison Feedback")
+	FLinearColor PoisonFlashColor = FLinearColor(0.05f, 0.65f, 0.02f);
+
+	UPROPERTY(EditDefaultsOnly, Category = "Combat|Execute Camera", meta = (ClampMin = "0", ClampMax = "60"))
+	float ExecuteCameraZoomAmount = 36.f;
+	UPROPERTY(EditDefaultsOnly, Category = "Combat|Execute Camera", meta = (ClampMin = "0.01", Units = "s"))
+	float ExecuteCameraBlendInTime = 0.25f;
+	UPROPERTY(EditDefaultsOnly, Category = "Combat|Execute Camera", meta = (ClampMin = "0.01", Units = "s"))
+	float ExecuteCameraBlendOutTime = 0.4f;
+
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Hit Reaction")
 	bool bIsHitReacting = false;
 
@@ -138,6 +161,8 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input", meta = (DisplayName = "Execute"))
 	TObjectPtr<UInputAction> ExecuteAction;
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	TObjectPtr<UInputAction> FireballAction;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	TObjectPtr<UInputAction> LockOnAction;
@@ -159,6 +184,9 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement|Dodge", meta = (ClampMin = "0.05", Units = "s"))
 	float DodgeDuration = 0.2f;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement|Dodge", meta = (ClampMin = "0.0", Units = "s"))
+	float DodgeInvulnerabilityGraceTime = 0.05f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement|Dodge", meta = (ClampMin = "0.0", Units = "s"))
 	float DodgeRecoveryTime = 0.2f;
@@ -269,6 +297,22 @@ protected:
 	float TimeUntilCombatMusicEnd = 0.0f;
 	
 private:
+	void UpdateExecuteCamera(float DeltaSeconds);
+	void ResetExecuteCamera();
+	float ExecuteCameraBaseFOV = 90.f;
+	TWeakObjectPtr<AActor> ExecuteCameraTarget;
+	FVector ExecuteCameraFocusPoint = FVector::ZeroVector;
+	float ExecuteCameraWeight = 0.f;
+	float ExecuteCameraStartWeight = 0.f;
+	float ExecuteCameraElapsed = 0.f;
+	bool bExecuteCameraActive = false;
+	bool bExecuteCameraReturning = false;
+	void StartPoisonFlash();
+	void FadePoisonFlashOut();
+	void StopPoisonFlash();
+	FTimerHandle PoisonFlashTimer;
+	TWeakObjectPtr<APlayerCameraManager> PoisonFlashCamera;
+	bool bPoisonFlashActive = false;
 	void StartHitReaction();
 	void EndHitReaction();
 
@@ -304,6 +348,7 @@ private:
 	void UpdateCombatMusic(float DeltaTime);
 	void HealPressed();
 	void ExecutePressed();
+	void FireballPressed();
 
 	float WalkSpeedBeforeSprint = 0.f;
 	float WalkSpeedBeforeGuard = 0.f;
@@ -312,6 +357,7 @@ private:
 	bool bDodgeSprintHeld = false;
 	FTimerHandle SprintHoldTimerHandle;
 	float NextDodgeAllowedTime = 0.f;
+	double DodgeInvulnerableUntil = 0.0;
 	uint16 DodgeRootMotionSourceID = 0;
 	FTimerHandle DodgeTimerHandle;
 	FTimerHandle TestAttackTimerHandle;

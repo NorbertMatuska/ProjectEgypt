@@ -17,9 +17,11 @@ public class ProjectEgypt : ModuleRules
 			"NavigationSystem",
 			"EnhancedInput",
 			"UMG",
+			"SlateCore",
 			"Niagara",
 			"AnimGraphRuntime",
 		});
+		PrivateDependencyModuleNames.Add("Slate");
 
 		PublicIncludePaths.Add(ModuleDirectory);
 	}
