@@ -337,6 +337,7 @@ void UPlayerAbilityComponent::ApplyAbilityEffectHeal()
 	UHealthComponent* Health = PlayerCharacter->GetHealthComponent();
 	if (!Health) return;
 	Health->UpdateResourceValue(+HealAmount);
+	UGameplayStatics::PlaySoundAtLocation(this, SoundSpellHeal, PlayerCharacter->GetActorLocation(), 1.0f, 1.0f);
 }
 
 void UPlayerAbilityComponent::ApplyAbilityEffectExecute()
@@ -349,6 +350,7 @@ void UPlayerAbilityComponent::ApplyAbilityEffectExecute()
 	float TargetHealth = TargetHealthComponent->GetResourceValue();
 	if (TargetHealth <= 0) return;
 	UGameplayStatics::ApplyDamage(Target, TargetHealth, PlayerCharacter->GetController(), PlayerCharacter, UDamageType::StaticClass());
+	UGameplayStatics::PlaySoundAtLocation(this, SoundSpellExecute, Target->GetActorLocation(), 1.0f, 1.0f);
 }
 
 void UPlayerAbilityComponent::ApplyAbilityEffectFireball()
@@ -388,5 +390,6 @@ void UPlayerAbilityComponent::ApplyAbilityEffectFireball()
 	if (APlayerFireballProjectile* Projectile = GetWorld()->SpawnActor<APlayerFireballProjectile>(FireballProjectileClass, Start, Velocity.Rotation(), Params))
 	{
 		Projectile->Launch(Velocity, FireballDamage, FireballGravityScale);
+		UGameplayStatics::PlaySoundAtLocation(this, SoundSpellFireball, Start, 1.0f, 1.0f);
 	}
 }
