@@ -3,11 +3,13 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "PlayerAbility.h"
+
 #include "PlayerAbilityComponent.generated.h"
 
 class ASetCharacter;
 class UPlayerManaComponent;
 class UStaffCombatComponent;
+struct FPlayerPersistentState;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnAbilityUnlockedSignature, EPlayerAbilityType, Type);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnAbilityStartedSignature, EPlayerAbilityType, Type, float, CastDuration);
@@ -50,6 +52,10 @@ public:
 	void InterruptCurrentAbility();
 
 	bool IsInvulnerable() const;
+
+	void WriteState(FPlayerPersistentState& State) const;
+
+	void ReadState(const FPlayerPersistentState& State);
 
 protected:
 	// Called when the game starts

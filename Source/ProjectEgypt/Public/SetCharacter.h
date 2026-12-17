@@ -22,6 +22,7 @@ class UHealthComponent;
 class UPlayerNoiseComponent;
 class UPlayerAbilityComponent;
 class UPlayerManaComponent;
+struct FPlayerPersistentState;
 
 UCLASS()
 class PROJECTEGYPT_API ASetCharacter : public ACharacter
@@ -62,6 +63,10 @@ public:
 	AActor* GetLockOnTarget() const;
 
 	UHealthComponent* GetHealthComponent() const;
+
+	FPlayerPersistentState CapturePersistentState() const;
+
+	void ApplyPersistentState(const FPlayerPersistentState& State);
 
 protected:
 	virtual void BeginPlay() override;

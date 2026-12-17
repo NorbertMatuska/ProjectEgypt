@@ -32,6 +32,8 @@
 #include "AI/PlayerNoiseComponent.h"
 #include "PlayerAbilityComponent.h"
 #include "PlayerManaComponent.h"
+#include "PlayerPersistentState.h"
+#include "ProjectEgyptGameInstance.h"
 
 ASetCharacter::ASetCharacter()
 {
@@ -105,6 +107,16 @@ void ASetCharacter::BeginPlay()
 	CameraBoom->bEnableCameraRotationLag = false;
 	HealthComponent->OnResourceDepleted.AddUniqueDynamic(this, &ASetCharacter::Die);
 	Super::BeginPlay();
+
+	UProjectEgyptGameInstance* GameInstance = GetGameInstance<UProjectEgyptGameInstance>();
+	if (GameInstance) 
+	{
+		FPlayerPersistentState State;
+		if (GameInstance->ConsumePlayerState(State)) 
+		{
+			ApplyPersistentState(State);
+		}
+	}
 }
 
 void ASetCharacter::OnConstruction(const FTransform& Transform)
@@ -1035,6 +1047,34 @@ UHealthComponent* ASetCharacter::GetHealthComponent() const
 {
 	return HealthComponent;
 }
+
+//this captures current state of the player such as his mana, health etc.
+FPlayerPersistentState ASetCharacter::CapturePersistentState() const
+{
+	FPlayerPersistentState CurrentPlayerState;
+	CurrentPlayerState.Health = HealthComponent->GetResourceValue();
+	CurrentPlayerState.Mana = ManaComponent->GetResourceValue();
+	PlayerAbilityComponent->WriteState(CurrentPlayerState);
+	CurrentPlayerState.Level = FSoftObjectPath(GetWorld());
+	CurrentPlayerState.Transform = GetActorTransform();	
+	return CurrentPlayerState;
+}
+
+//this applies current state of the player such as his mana, health etc.
+void ASetCharacter::ApplyPersistentState(const FPlayerPersistentState& State) {
+	HealthComponent->SetResourceValue(State.Health);
+	ManaComponent->SetResourceValue(State.Mana);
+	PlayerAbilityComponent->ReadState(State);
+	if (State.bHasTransform)
+	{
+		SetActorTransform(State.Transform);
+		if(Controller)
+		{
+			Controller->SetControlRotation(State.Transform.Rotator());
+		}
+	}
+}
+
 
 void ASetCharacter::HealPressed() 
 {
