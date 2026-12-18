@@ -1230,8 +1230,11 @@ FPlayerPersistentState ASetCharacter::CapturePersistentState() const
 
 //this applies current state of the player such as his mana, health etc.
 void ASetCharacter::ApplyPersistentState(const FPlayerPersistentState& State) {
-	HealthComponent->SetResourceValue(State.Health);
-	ManaComponent->SetResourceValue(State.Mana);
+	if(!State.bResetVitals)
+	{
+		HealthComponent->SetResourceValue(State.Health);
+		ManaComponent->SetResourceValue(State.Mana);
+	}
 	PlayerAbilityComponent->ReadState(State);
 	if (State.bHasTransform)
 	{
