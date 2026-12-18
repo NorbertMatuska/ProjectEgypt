@@ -28,6 +28,7 @@
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
 #include "PlayerPersistentState.h"
+#include "Components/AudioComponent.h"
 
 namespace
 {
@@ -227,13 +228,13 @@ void UPlayerAbilityComponent::TryActivateAbility(EPlayerAbilityType Type)
 
 	CurrentAbility = Type;
 
+	CurrentCastSound = UGameplayStatics::SpawnSoundAttached(Ability->CastSound, PlayerCharacter->FindComponentByClass<USceneComponent>());
+
 	AbilityTarget = PlayerCharacter->GetLockOnTarget();
 	if (Type == EPlayerAbilityType::Execute)
 	{
 		PlayerCharacter->BeginExecuteCamera();
 		StartExecuteGlyph(Ability->CastDuration);
-		// cast feedback also plays on practice targets without health
-		UGameplayStatics::PlaySoundAtLocation(this, SoundSpellExecute, PlayerCharacter->GetActorLocation(), 1.0f, 1.0f);
 		StartExecuteSlowdown();
 	}
 	if (Type == EPlayerAbilityType::Heal && Ability->CastDuration > 0.f)
@@ -404,6 +405,10 @@ void UPlayerAbilityComponent::CancelCurrentAbility()
 	AbilityTarget = nullptr;
 	if (CurrentAbilityType == EPlayerAbilityType::None) return;
 	OnAbilityEnded.Broadcast(CurrentAbilityType, true);
+	if (IsValid(CurrentCastSound)) {
+		CurrentCastSound->Stop();
+	}
+	UGameplayStatics::PlaySoundAtLocation(this, SoundCastInterrupted, PlayerCharacter->GetActorLocation(), 1.0f, 1.0f);
 }
 
 void UPlayerAbilityComponent::InterruptCurrentAbility() 
@@ -584,6 +589,7 @@ void UPlayerAbilityComponent::ApplyAbilityEffectExecute()
 	float TargetHealth = TargetHealthComponent->GetResourceValue();
 	if (TargetHealth <= 0) return;
 	UGameplayStatics::ApplyDamage(Target, TargetHealth, PlayerCharacter->GetController(), PlayerCharacter, UDamageType::StaticClass());
+	UGameplayStatics::PlaySoundAtLocation(this, SoundSpellExecute, PlayerCharacter->GetActorLocation(), 1.0f, 1.0f);
 }
 
 void UPlayerAbilityComponent::ApplyAbilityEffectFireball()

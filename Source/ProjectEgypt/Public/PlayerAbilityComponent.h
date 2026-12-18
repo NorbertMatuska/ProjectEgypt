@@ -183,5 +183,9 @@ private:
 	USoundBase* SoundSpellExecute;
 	UPROPERTY(EditAnywhere, meta = (AllowPrivateAccess = "true"))
 	USoundBase* SoundSpellFireball;
+	UPROPERTY(EditAnywhere, meta = (AllowPrivateAccess = "true"))
+	USoundBase* SoundCastInterrupted;
+	UPROPERTY(Transient)
+	UAudioComponent* CurrentCastSound;
 
 };
