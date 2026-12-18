@@ -3,6 +3,7 @@
 
 #include "HealthComponent.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Pawn.h"
 #include <Kismet/GameplayStatics.h>
 
 void UHealthComponent::BeginPlay()
@@ -30,8 +31,25 @@ void UHealthComponent::HandleDamage(AActor* DamagedActor, float Damage, const UD
 			UGameplayStatics::PlaySoundAtLocation(this, HitSound, DamagedActor->GetActorLocation(), 1.0f, 1.0f);
 		}
 		else {
-			UGameplayStatics::PlaySoundAtLocation(this, DeathSound, DamagedActor->GetActorLocation(), 1.0f, 1.0f);
+			PlayDeathSound();
 		}
+	}
+}
+
+void UHealthComponent::PlayDeathSound()
+{
+	AActor* Owner = GetOwner();
+	if (bDeathSoundPlayed || !DeathSound || !Owner) return;
+	bDeathSoundPlayed = true;
+	const APawn* Pawn = Cast<APawn>(Owner);
+	if (Pawn && Pawn->IsPlayerControlled() && Pawn->IsLocallyControlled())
+	{
+		// the death presentation should sound the same at every camera distance
+		UGameplayStatics::PlaySound2D(this, DeathSound);
+	}
+	else
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, DeathSound, Owner->GetActorLocation(), 1.f, 1.f);
 	}
 }
 

@@ -12,6 +12,9 @@ class UStaffCombatComponent;
 class ULocalPlayer;
 class SWidget;
 class APlayerFireballProjectile;
+class AGlyphDrawActor;
+class UNiagaraSystem;
+class UNiagaraComponent;
 struct FPlayerPersistentState;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnAbilityUnlockedSignature, EPlayerAbilityType, Type);
@@ -49,6 +52,9 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Abilities")
 	bool IsCasting() const;
+	UFUNCTION(BlueprintPure, Category = "Abilities")
+	bool IsMobileCasting() const;
+	bool BlocksMovement() const { return IsCasting() && !IsMobileCasting(); }
 
 	bool IsInvulnerable() const;
 
@@ -81,10 +87,26 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Heal")
 	float HealAmount = 30.f;
+	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Heal", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float HealWalkSpeedMultiplier = 0.5f;
+	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Heal")
+	TObjectPtr<UNiagaraSystem> HealEffect;
+	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Heal")
+	TSubclassOf<AGlyphDrawActor> HealGlyphClass;
+	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Execute")
+	TSubclassOf<AGlyphDrawActor> ExecuteGlyphClass;
+	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Execute", meta = (ClampMin = "0.01", ClampMax = "1"))
+	float ExecuteTimeScale = 0.05f;
+	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Execute", meta = (ClampMin = "0.01", Units = "s"))
+	float ExecuteSlowInTime = 0.25f;
+	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Execute", meta = (ClampMin = "0.01", Units = "s"))
+	float ExecuteSlowOutTime = 0.45f;
+	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Fireball")
+	TSubclassOf<AGlyphDrawActor> FireballGlyphClass;
 	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Fireball")
 	TSubclassOf<APlayerFireballProjectile> FireballProjectileClass;
 	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Fireball", meta = (ClampMin = "0"))
-	float FireballDamage = 40.f;
+	float FireballDamage = 20.f;
 	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Fireball", meta = (ClampMin = "100", Units = "cm/s"))
 	float FireballSpeed = 1600.f;
 	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Fireball", meta = (ClampMin = "0"))
@@ -102,6 +124,15 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimMontage> CastMontage;
+
+	UPROPERTY(Transient)
+	TObjectPtr<AGlyphDrawActor> ExecuteGlyph;
+	UPROPERTY(Transient)
+	TObjectPtr<AGlyphDrawActor> HealGlyph;
+	UPROPERTY(Transient)
+	TObjectPtr<AGlyphDrawActor> FireballGlyph;
+	UPROPERTY(Transient)
+	TObjectPtr<UNiagaraComponent> ActiveHealEffect;
 
 	TWeakObjectPtr<AActor> AbilityTarget;
 
@@ -126,6 +157,25 @@ private:
 	void ApplyAbilityEffectFireball();
 
 	void StopCastAnimation();
+	void StartExecuteGlyph(float CastDuration);
+	AGlyphDrawActor* SpawnCastGlyph(TSubclassOf<AGlyphDrawActor> GlyphClass, float CastDuration);
+	void StartHealEffect();
+	void StopHealEffect(bool bImmediate = false);
+	void RestoreHealMovementSpeed();
+	float WalkSpeedBeforeHeal = 0.f;
+	bool bHealMovementSlowed = false;
+	void StartExecuteSlowdown();
+	void EndExecuteSlowdown();
+	void UpdateExecuteSlowdown(float RealDelta);
+	void ResetExecuteSlowdown();
+	float ExecuteCastElapsed = 0.f;
+	float SlowElapsed = 0.f;
+	float OriginalTimeScale = 1.f;
+	float ReturnTimeScale = 1.f;
+	float OriginalAnimRate = 1.f;
+	float OriginalTickInterval = 0.2f;
+	bool bExecuteSlowdown = false;
+	bool bReturningTimeScale = false;
 
 	UPROPERTY(EditAnywhere, meta = (AllowPrivateAccess = "true"))
 	USoundBase* SoundSpellHeal;

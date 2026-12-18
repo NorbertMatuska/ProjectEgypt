@@ -17,6 +17,7 @@
 #include "Engine/World.h"
 #include "TimerManager.h"
 #include "EngineUtils.h"
+#include "AI/SkyLaserAttack.h"
 
 
 namespace
@@ -86,6 +87,18 @@ void AEnemyCharacter::BeginPlay()
 	}
 }
 
+void AEnemyCharacter::EndPlay(const EEndPlayReason::Type Reason)
+{
+	CancelSkyLaser();
+	Super::EndPlay(Reason);
+}
+
+void AEnemyCharacter::CancelSkyLaser()
+{
+	if (IsValid(SkyLaser)) SkyLaser->Destroy();
+	SkyLaser = nullptr;
+}
+
 void AEnemyCharacter::PossessedBy(AController* NewController)
 {
 	Super::PossessedBy(NewController);
@@ -135,6 +148,7 @@ void AEnemyCharacter::Die()
 		return;
 	}
 	bIsDead = true;
+	CancelSkyLaser();
 	GetWorldTimerManager().ClearTimer(HitReactionAnimationTimer);
 	HitReactionMontage = nullptr;
 	SetCanBeDamaged(false);
@@ -163,7 +177,16 @@ void AEnemyCharacter::Die()
 void AEnemyCharacter::OnAbilityStarted_Implementation(const FEnemyAbility& Ability)
 {
 	StopHitReactionAnimation();
+	CancelSkyLaser();
 	UE_LOG(LogProjectEgyptAI, Log, TEXT("%s ability %s Started"), *GetName(), *Ability.AbilityName.ToString());
+	if (Ability.AbilityType == EEnemyAbilityType::SkyLaser)
+	{
+		const AEnemyAIController* AI = Cast<AEnemyAIController>(GetController());
+		FActorSpawnParameters Spawn;
+		Spawn.Owner = this;
+		SkyLaser = GetWorld()->SpawnActor<ASkyLaserAttack>(ASkyLaserAttack::StaticClass(), GetActorLocation(), FRotator::ZeroRotator, Spawn);
+		if (SkyLaser && !SkyLaser->StartWarning(this, AI ? AI->GetTargetActor() : nullptr, Ability)) CancelSkyLaser();
+	}
 	if (Ability.AbilityType == EEnemyAbilityType::LeapSlam)
 	{
 		StopAnimMontage();
@@ -174,6 +197,11 @@ void AEnemyCharacter::OnAbilityStarted_Implementation(const FEnemyAbility& Abili
 
 void AEnemyCharacter::OnAbilityHit_Implementation(const FEnemyAbility& Ability)
 {
+	if (Ability.AbilityType == EEnemyAbilityType::SkyLaser)
+	{
+		if (IsValid(SkyLaser) && !bIsDead) SkyLaser->Fire();
+		return;
+	}
 	if (Ability.AbilityType == EEnemyAbilityType::LeapSlam)
 	{
 		ApplyLeapImpact(Ability);
@@ -237,6 +265,7 @@ void AEnemyCharacter::ApplyLeapImpact(const FEnemyAbility& Ability)
 
 void AEnemyCharacter::OnAbilityInterrupted_Implementation(const FEnemyAbility& Ability)
 {
+	CancelSkyLaser();
 	SetAttackMirrored(false);
 	UE_LOG(LogProjectEgyptAI, Log, TEXT("%s ability %s Interrupted"), *GetName(), *Ability.AbilityName.ToString());
 	StopAnimMontage(Ability.Montage);

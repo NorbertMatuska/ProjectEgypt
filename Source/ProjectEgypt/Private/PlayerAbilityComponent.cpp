@@ -10,11 +10,17 @@
 #include "GameFramework/DamageType.h"
 #include "AI/EnemyCharacter.h"
 #include "PlayerFireballProjectile.h"
+#include "GlyphDrawActor.h"
+#include "NiagaraComponent.h"
+#include "NiagaraFunctionLibrary.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/PlayerController.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "HAL/IConsoleManager.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -23,6 +29,13 @@
 #include "Widgets/Text/STextBlock.h"
 #include "PlayerPersistentState.h"
 
+namespace
+{
+	// session-only toggle for trying spells without spending mana
+	TAutoConsoleVariable<int32> CVarFreeSpells(TEXT("egypt.FreeSpells"), 0,
+		TEXT("Ignore spell mana costs while testing. 0 = normal costs, 1 = free spells."), ECVF_Cheat);
+}
+
 // Sets default values for this component's properties
 UPlayerAbilityComponent::UPlayerAbilityComponent()
 {
@@ -30,10 +43,12 @@ UPlayerAbilityComponent::UPlayerAbilityComponent()
 	PrimaryComponentTick.bCanEverTick = true;
 	PrimaryComponentTick.TickInterval = 0.2f;
 	FireballProjectileClass = APlayerFireballProjectile::StaticClass();
+	static ConstructorHelpers::FClassFinder<AGlyphDrawActor> GlyphClass(TEXT("/Game/efekty/NS_Glyphs/BP_ExecuteGlyph"));
+	if (GlyphClass.Succeeded()) ExecuteGlyphClass = GlyphClass.Class;
 	FPlayerAbility Fireball;
-	Fireball.ManaCost = 25.f;
-	Fireball.CastDuration = 0.3f;
-	Fireball.Cooldown = 1.25f;
+	Fireball.ManaCost = 15.f;
+	Fireball.CastDuration = 0.5f;
+	Fireball.Cooldown = 0.8f;
 	Fireball.bIsInterruptible = true;
 	Abilities.Add(EPlayerAbilityType::Fireball, Fireball);
 	StartingAbilities.Add(EPlayerAbilityType::Fireball);
@@ -51,6 +66,7 @@ void UPlayerAbilityComponent::BeginPlay()
 	StaffCombat = PlayerCharacter->GetStaffCombat();
 	CastMontage = nullptr;
 	AbilityTarget = nullptr;
+	PlayerCharacter->GetMesh()->AddTickPrerequisiteComponent(this);
 
 	UnlockedAbilities.Append(StartingAbilities);
 
@@ -59,6 +75,17 @@ void UPlayerAbilityComponent::BeginPlay()
 void UPlayerAbilityComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	if (bExecuteSlowdown)
+	{
+		const float RealDelta = GetWorld()->GetTime().GetDeltaRealTimeSeconds();
+		UpdateExecuteSlowdown(RealDelta);
+		if (CurrentAbility == EPlayerAbilityType::Execute)
+		{
+			ExecuteCastElapsed += RealDelta;
+			const FPlayerAbility* Ability = Abilities.Find(CurrentAbility);
+			if (Ability && ExecuteCastElapsed >= Ability->CastDuration) FinishCurrentAbility();
+		}
+	}
 	if (!IsValid(PlayerCharacter) || !PlayerCharacter->IsLocallyControlled()) RemoveAbilityHUD();
 	else CreateAbilityHUD();
 }
@@ -66,6 +93,15 @@ void UPlayerAbilityComponent::TickComponent(float DeltaTime, ELevelTick TickType
 void UPlayerAbilityComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
 	RemoveAbilityHUD();
+	ResetExecuteSlowdown();
+	RestoreHealMovementSpeed();
+	StopHealEffect(true);
+	if (IsValid(ExecuteGlyph)) ExecuteGlyph->Destroy();
+	ExecuteGlyph = nullptr;
+	if (IsValid(HealGlyph)) HealGlyph->Destroy();
+	HealGlyph = nullptr;
+	if (IsValid(FireballGlyph)) FireballGlyph->Destroy();
+	FireballGlyph = nullptr;
 	GetWorld()->GetTimerManager().ClearTimer(CastTimerHandle);
 	Super::EndPlay(Reason);
 }
@@ -80,6 +116,7 @@ float UPlayerAbilityComponent::GetCastProgress(EPlayerAbilityType Type) const
 {
 	const FPlayerAbility* Ability = Abilities.Find(Type);
 	if (CurrentAbility != Type || !Ability || Ability->CastDuration <= 0.f || !GetWorld()) return 0.f;
+	if (Type == EPlayerAbilityType::Execute) return FMath::Clamp(ExecuteCastElapsed / Ability->CastDuration, 0.f, 1.f);
 	return FMath::Clamp(GetWorld()->GetTimerManager().GetTimerElapsed(CastTimerHandle) / Ability->CastDuration, 0.f, 1.f);
 }
 
@@ -172,22 +209,50 @@ void UPlayerAbilityComponent::TryActivateAbility(EPlayerAbilityType Type)
 {
 	if (!CanActivateAbility(Type)) return;
 
-	PlayerCharacter->PrepareForStaffAttack();
-
-	PlayerCharacter->ConsumeMovementInputVector();
-
-	PlayerCharacter->GetCharacterMovement()->StopMovementImmediately();
+	if (Type != EPlayerAbilityType::Fireball)
+	{
+		PlayerCharacter->PrepareForStaffAttack();
+	}
+	if (Type == EPlayerAbilityType::Execute)
+	{
+		PlayerCharacter->ConsumeMovementInputVector();
+		PlayerCharacter->GetCharacterMovement()->StopMovementImmediately();
+	}
 
 	const FPlayerAbility* Ability = Abilities.Find(Type);
 
 	const float RequiredMana = GetRequiredMana(*Ability);
 
-	Mana->UpdateResourceValue(-RequiredMana);
+	if (RequiredMana > 0.f) Mana->UpdateResourceValue(-RequiredMana);
 
 	CurrentAbility = Type;
 
 	AbilityTarget = PlayerCharacter->GetLockOnTarget();
-	if (Type == EPlayerAbilityType::Execute) PlayerCharacter->BeginExecuteCamera();
+	if (Type == EPlayerAbilityType::Execute)
+	{
+		PlayerCharacter->BeginExecuteCamera();
+		StartExecuteGlyph(Ability->CastDuration);
+		// cast feedback also plays on practice targets without health
+		UGameplayStatics::PlaySoundAtLocation(this, SoundSpellExecute, PlayerCharacter->GetActorLocation(), 1.0f, 1.0f);
+		StartExecuteSlowdown();
+	}
+	if (Type == EPlayerAbilityType::Heal && Ability->CastDuration > 0.f)
+	{
+		// keep walking while healing, with the normal speed restored on every exit
+		UCharacterMovementComponent* Movement = PlayerCharacter->GetCharacterMovement();
+		WalkSpeedBeforeHeal = Movement->MaxWalkSpeed;
+		bHealMovementSlowed = true;
+		Movement->MaxWalkSpeed = WalkSpeedBeforeHeal * FMath::Clamp(HealWalkSpeedMultiplier, 0.f, 1.f);
+		Movement->Velocity = Movement->Velocity.GetClampedToMaxSize2D(Movement->MaxWalkSpeed);
+		StartHealEffect();
+		if (IsValid(HealGlyph)) HealGlyph->Destroy();
+		HealGlyph = SpawnCastGlyph(HealGlyphClass, Ability->CastDuration);
+	}
+	if (Type == EPlayerAbilityType::Fireball && Ability->CastDuration > 0.f)
+	{
+		if (IsValid(FireballGlyph)) FireballGlyph->Destroy();
+		FireballGlyph = SpawnCastGlyph(FireballGlyphClass, Ability->CastDuration);
+	}
 
 	PlayerAbilityCooldowns.Add(CurrentAbility, GetWorld()->GetTimeSeconds() + Ability->Cooldown);
 
@@ -208,8 +273,10 @@ void UPlayerAbilityComponent::TryActivateAbility(EPlayerAbilityType Type)
 			CastMontage = Anim->PlaySlotAnimationAsDynamicMontage(Ability->CastAnimation, StaffCombat->GetAnimationSlot(),
 				BlendIn, BlendOut, PlayRate);
 		}
-		GetWorld()->GetTimerManager().SetTimer(CastTimerHandle, this, 
-			&UPlayerAbilityComponent::FinishCurrentAbility, Ability->CastDuration, false);
+		// execute uses an undilated clock; other abilities keep their normal timers
+		if (Type != EPlayerAbilityType::Execute)
+			GetWorld()->GetTimerManager().SetTimer(CastTimerHandle, this,
+				&UPlayerAbilityComponent::FinishCurrentAbility, Ability->CastDuration, false);
 	}
 }
 
@@ -270,6 +337,7 @@ void UPlayerAbilityComponent::UnlockAbility(EPlayerAbilityType Type)
 
 float UPlayerAbilityComponent::GetRequiredMana(const FPlayerAbility& Ability) const
 {
+	if (CVarFreeSpells.GetValueOnGameThread() != 0) return 0.f;
 	return Ability.bRequiresFullMana ? Mana->GetMaxResourceValue() : Ability.ManaCost;
 }
 
@@ -277,10 +345,13 @@ void UPlayerAbilityComponent::FinishCurrentAbility()
 {
 	EPlayerAbilityType CurrentAbilityType = CurrentAbility;
 	CurrentAbility = EPlayerAbilityType::None;
+	RestoreHealMovementSpeed();
 	StopCastAnimation();
 	switch (CurrentAbilityType) {
 		case EPlayerAbilityType::Heal:
 		{
+			StopHealEffect();
+			if (IsValid(HealGlyph)) HealGlyph->EndCameraPresentation(true);
 			ApplyAbilityEffectHeal();
 			break;
 		}
@@ -291,6 +362,7 @@ void UPlayerAbilityComponent::FinishCurrentAbility()
 		}
 		case EPlayerAbilityType::Fireball:
 		{
+			if (IsValid(FireballGlyph)) FireballGlyph->EndCameraPresentation(true);
 			ApplyAbilityEffectFireball();
 			break;
 		}
@@ -299,7 +371,12 @@ void UPlayerAbilityComponent::FinishCurrentAbility()
 			break;
 		}
 	}
-	if (CurrentAbilityType == EPlayerAbilityType::Execute && PlayerCharacter) PlayerCharacter->EndExecuteCamera();
+	if (CurrentAbilityType == EPlayerAbilityType::Execute)
+	{
+		EndExecuteSlowdown();
+		if (IsValid(ExecuteGlyph)) ExecuteGlyph->EndCameraPresentation(true);
+		if (PlayerCharacter) PlayerCharacter->EndExecuteCamera();
+	}
 	AbilityTarget = nullptr;
 	OnAbilityEnded.Broadcast(CurrentAbilityType, false);
 }
@@ -310,8 +387,20 @@ void UPlayerAbilityComponent::CancelCurrentAbility()
 	GetWorld()->GetTimerManager().ClearTimer(CastTimerHandle);
 	EPlayerAbilityType CurrentAbilityType = CurrentAbility;
 	CurrentAbility = EPlayerAbilityType::None;
+	RestoreHealMovementSpeed();
 	StopCastAnimation();
-	if (bWasExecute && PlayerCharacter) PlayerCharacter->EndExecuteCamera();
+	if (CurrentAbilityType == EPlayerAbilityType::Heal)
+	{
+		StopHealEffect(PlayerCharacter && PlayerCharacter->IsDead());
+		if (IsValid(HealGlyph)) HealGlyph->EndCameraPresentation(false);
+	}
+	if (CurrentAbilityType == EPlayerAbilityType::Fireball && IsValid(FireballGlyph)) FireballGlyph->EndCameraPresentation(false);
+	if (bWasExecute)
+	{
+		EndExecuteSlowdown();
+		if (IsValid(ExecuteGlyph)) ExecuteGlyph->EndCameraPresentation(false);
+		if (PlayerCharacter) PlayerCharacter->EndExecuteCamera();
+	}
 	AbilityTarget = nullptr;
 	if (CurrentAbilityType == EPlayerAbilityType::None) return;
 	OnAbilityEnded.Broadcast(CurrentAbilityType, true);
@@ -338,6 +427,21 @@ bool UPlayerAbilityComponent::IsCasting() const
 	return (CurrentAbility != EPlayerAbilityType::None);
 }
 
+bool UPlayerAbilityComponent::IsMobileCasting() const
+{
+	return CurrentAbility == EPlayerAbilityType::Fireball || CurrentAbility == EPlayerAbilityType::Heal;
+}
+
+void UPlayerAbilityComponent::RestoreHealMovementSpeed()
+{
+	if (!bHealMovementSlowed) return;
+	if (IsValid(PlayerCharacter))
+	{
+		PlayerCharacter->GetCharacterMovement()->MaxWalkSpeed = WalkSpeedBeforeHeal;
+	}
+	bHealMovementSlowed = false;
+}
+
 bool UPlayerAbilityComponent::IsInvulnerable() const
 {
 	if (CurrentAbility == EPlayerAbilityType::None) return false;
@@ -357,6 +461,109 @@ void UPlayerAbilityComponent::StopCastAnimation()
 	}
 }
 
+void UPlayerAbilityComponent::StartExecuteSlowdown()
+{
+	ResetExecuteSlowdown();
+	OriginalTimeScale = UGameplayStatics::GetGlobalTimeDilation(this);
+	OriginalAnimRate = PlayerCharacter->GetMesh()->GlobalAnimRateScale;
+	OriginalTickInterval = GetComponentTickInterval();
+	SetComponentTickIntervalAndCooldown(0.f);
+	ExecuteCastElapsed = SlowElapsed = 0.f;
+	bExecuteSlowdown = true;
+	bReturningTimeScale = false;
+}
+
+void UPlayerAbilityComponent::EndExecuteSlowdown()
+{
+	if (!bExecuteSlowdown || bReturningTimeScale) return;
+	bReturningTimeScale = true;
+	SlowElapsed = 0.f;
+	ReturnTimeScale = UGameplayStatics::GetGlobalTimeDilation(this);
+	if (IsValid(PlayerCharacter)) PlayerCharacter->GetMesh()->GlobalAnimRateScale = OriginalAnimRate;
+}
+
+void UPlayerAbilityComponent::UpdateExecuteSlowdown(float RealDelta)
+{
+	if (!IsValid(PlayerCharacter) || !PlayerCharacter->GetController())
+	{
+		CancelCurrentAbility();
+		ResetExecuteSlowdown();
+		return;
+	}
+	SlowElapsed += FMath::Max(0.f, RealDelta);
+	const float Duration = bReturningTimeScale ? ExecuteSlowOutTime : ExecuteSlowInTime;
+	const float Alpha = FMath::Clamp(SlowElapsed / FMath::Max(0.01f, Duration), 0.f, 1.f);
+	const float Ease = FMath::SmoothStep(0.f, 1.f, Alpha);
+	const float Scale = bReturningTimeScale ? FMath::Lerp(ReturnTimeScale, OriginalTimeScale, Ease) :
+		FMath::Lerp(OriginalTimeScale, OriginalTimeScale * FMath::Clamp(ExecuteTimeScale, 0.01f, 1.f), Ease);
+	UGameplayStatics::SetGlobalTimeDilation(this, Scale);
+	if (!bReturningTimeScale)
+	{
+		// the casting animation stays in step with the glyph
+		PlayerCharacter->GetMesh()->GlobalAnimRateScale = OriginalAnimRate * RealDelta /
+			FMath::Max(UE_SMALL_NUMBER, GetWorld()->GetDeltaSeconds());
+	}
+	if (bReturningTimeScale && Alpha >= 1.f) ResetExecuteSlowdown();
+}
+
+void UPlayerAbilityComponent::ResetExecuteSlowdown()
+{
+	if (!bExecuteSlowdown) return;
+	UGameplayStatics::SetGlobalTimeDilation(this, OriginalTimeScale);
+	if (IsValid(PlayerCharacter)) PlayerCharacter->GetMesh()->GlobalAnimRateScale = OriginalAnimRate;
+	SetComponentTickInterval(OriginalTickInterval);
+	bExecuteSlowdown = bReturningTimeScale = false;
+}
+
+void UPlayerAbilityComponent::StartExecuteGlyph(float CastDuration)
+{
+	if (IsValid(ExecuteGlyph)) ExecuteGlyph->Destroy();
+	ExecuteGlyph = SpawnCastGlyph(ExecuteGlyphClass, CastDuration);
+}
+
+AGlyphDrawActor* UPlayerAbilityComponent::SpawnCastGlyph(TSubclassOf<AGlyphDrawActor> GlyphClass, float CastDuration)
+{
+	if (!PlayerCharacter || !PlayerCharacter->IsLocallyControlled() || !GlyphClass) return nullptr;
+	APlayerController* Player = Cast<APlayerController>(PlayerCharacter->GetController());
+	if (!Player) return nullptr;
+	const FTransform Transform(PlayerCharacter->GetActorLocation());
+	AGlyphDrawActor* Glyph = GetWorld()->SpawnActorDeferred<AGlyphDrawActor>(GlyphClass, Transform,
+		PlayerCharacter, PlayerCharacter, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (!Glyph) return nullptr;
+	Glyph->BeginCameraPresentation(Player);
+	UGameplayStatics::FinishSpawningActor(Glyph, Transform);
+	Glyph->StartDrawing(FMath::Max(0.f, CastDuration));
+	return Glyph;
+}
+
+
+void UPlayerAbilityComponent::StartHealEffect()
+{
+	StopHealEffect(true);
+	if (!IsValid(PlayerCharacter) || !HealEffect) return;
+	ActiveHealEffect = UNiagaraFunctionLibrary::SpawnSystemAttached(HealEffect, PlayerCharacter->GetRootComponent(),
+		NAME_None, FVector::ZeroVector, FRotator::ZeroRotator, EAttachLocation::SnapToTarget, true, false,
+		ENCPoolMethod::None, false);
+	if (!IsValid(ActiveHealEffect)) return;
+	// keep the effect upright and independent of the character's mesh scale
+	ActiveHealEffect->SetAbsolute(false, true, true);
+	ActiveHealEffect->SetWorldRotation(FRotator::ZeroRotator);
+	ActiveHealEffect->SetWorldScale3D(FVector::OneVector);
+	ActiveHealEffect->Activate(true);
+}
+
+void UPlayerAbilityComponent::StopHealEffect(bool bImmediate)
+{
+	if (!IsValid(ActiveHealEffect)) return;
+	if (bImmediate) ActiveHealEffect->DestroyComponent();
+	else
+	{
+		// stop spawning while the last particles finish falling
+		ActiveHealEffect->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+		ActiveHealEffect->Deactivate();
+	}
+	ActiveHealEffect = nullptr;
+}
 
 void UPlayerAbilityComponent::ApplyAbilityEffectHeal() 
 {
@@ -377,7 +584,6 @@ void UPlayerAbilityComponent::ApplyAbilityEffectExecute()
 	float TargetHealth = TargetHealthComponent->GetResourceValue();
 	if (TargetHealth <= 0) return;
 	UGameplayStatics::ApplyDamage(Target, TargetHealth, PlayerCharacter->GetController(), PlayerCharacter, UDamageType::StaticClass());
-	UGameplayStatics::PlaySoundAtLocation(this, SoundSpellExecute, Target->GetActorLocation(), 1.0f, 1.0f);
 }
 
 void UPlayerAbilityComponent::ApplyAbilityEffectFireball()

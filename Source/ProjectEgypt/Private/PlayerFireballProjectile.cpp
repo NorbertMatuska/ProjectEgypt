@@ -1,5 +1,6 @@
 #include "PlayerFireballProjectile.h"
 #include "AI/EnemyCharacter.h"
+#include "Camera/CameraShakeBase.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/ProjectileMovementComponent.h"
@@ -48,9 +49,36 @@ void APlayerFireballProjectile::Launch(const FVector& Velocity, float Damage, fl
 	Movement->ProjectileGravityScale = FMath::Max(0.f, GravityScale);
 	Movement->Velocity = Velocity;
 	Movement->Activate();
-	if (FlightEffect->GetAsset()) FlightEffect->Activate();
+	if (FlightEffect->GetAsset())
+	{
+		Visual->SetVisibility(false);
+		FlightEffect->Activate();
+	}
+	if (TrailSystem)
+	{
+		// keep the trail alive long enough for its last particles to fade
+		ActiveTrail = UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, TrailSystem, GetActorLocation(), GetActorRotation(), FVector::OneVector, true, false);
+		if (ActiveTrail.IsValid())
+		{
+			ActiveTrail->SetAbsolute(false, false, true);
+			ActiveTrail->AttachToComponent(Collision, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+			ActiveTrail->Activate();
+		}
+	}
 	// finish setup before enabling collision
 	Collision->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+}
+
+void APlayerFireballProjectile::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (ActiveTrail.IsValid())
+	{
+		ActiveTrail->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+		if (Reason == EEndPlayReason::Destroyed) ActiveTrail->Deactivate();
+		else ActiveTrail->DestroyComponent();
+		ActiveTrail.Reset();
+	}
+	Super::EndPlay(Reason);
 }
 
 void APlayerFireballProjectile::HandleHit(UPrimitiveComponent*, AActor* OtherActor, UPrimitiveComponent*, FVector, const FHitResult& Hit)
@@ -74,5 +102,6 @@ void APlayerFireballProjectile::Impact(AActor* OtherActor, const FVector& Locati
 		UGameplayStatics::ApplyDamage(Enemy, ImpactDamage, GetInstigatorController(), this, nullptr);
 	}
 	if (ImpactEffect) UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, ImpactEffect, Location);
+	if (ImpactCameraShake) UGameplayStatics::PlayWorldCameraShake(this, ImpactCameraShake, Location, 150.f, 1800.f);
 	Destroy();
 }

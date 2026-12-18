@@ -54,6 +54,8 @@ public:
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 	void BindInput(UEnhancedInputComponent* Input);
 	FName GetAnimationSlot() const { return AnimationSlot; }
+	UFUNCTION(BlueprintPure, Category = "Animation")
+	bool ShouldUseUpperBodyPose() const;
 	void SetMovementIntent(bool bWantsToMove);
 
 	UFUNCTION(BlueprintCallable, Category = "Staff Combat")

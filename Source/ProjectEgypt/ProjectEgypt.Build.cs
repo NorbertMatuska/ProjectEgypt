@@ -22,6 +22,7 @@ public class ProjectEgypt : ModuleRules
 			"AnimGraphRuntime",
 		});
 		PrivateDependencyModuleNames.Add("Slate");
+		PrivateDependencyModuleNames.Add("ProceduralMeshComponent");
 
 		PublicIncludePaths.Add(ModuleDirectory);
 	}

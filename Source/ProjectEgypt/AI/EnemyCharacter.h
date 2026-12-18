@@ -11,6 +11,7 @@ class UStaticMeshComponent;
 class UHealthComponent;
 class UAnimSequence;
 class UJumpAnimationComponent;
+class ASkyLaserAttack;
 
 //Base class for enemy
 UCLASS()
@@ -72,6 +73,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	virtual void PossessedBy(AController* NewController) override;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI|Health")
@@ -121,6 +123,10 @@ protected:
 private:
 	void ApplyLeapImpact(const FEnemyAbility& Ability);
 	void StopHitReactionAnimation();
+	void CancelSkyLaser();
+
+	UPROPERTY(Transient)
+	TObjectPtr<ASkyLaserAttack> SkyLaser;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimMontage> HitReactionMontage;
