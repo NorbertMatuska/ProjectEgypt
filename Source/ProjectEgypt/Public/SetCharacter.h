@@ -56,13 +56,16 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Hit Reaction")
 	bool IsHitReacting() const { return bIsHitReacting; }
 
-	// causes combat layer of music to play for some time
-	UFUNCTION(BlueprintCallable)
-	void Threaten();
+	// refreshes combat, which makes combat music play longer and makes game unable to autosave 
+	UFUNCTION(BlueprintCallable, Category = "Combat")
+	void RefreshCombat();
 
 	AActor* GetLockOnTarget() const;
 
 	UHealthComponent* GetHealthComponent() const;
+
+	UFUNCTION(BlueprintPure, Category = "Combat")
+	bool IsInCombat() const;
 
 	FPlayerPersistentState CapturePersistentState() const;
 
@@ -280,6 +283,9 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimMontage> HitReactionMontage;
 	FTimerHandle HitReactionTimerHandle;
+
+	UFUNCTION()
+	void HandleStaffHit(AActor* Target, int32 ComboHit, float Damage);
 
 	void RefreshGuardMovementSpeed();
 	void TestDeath(FKey Key, FInputActionValue Value);

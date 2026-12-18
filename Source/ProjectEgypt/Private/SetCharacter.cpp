@@ -106,6 +106,7 @@ void ASetCharacter::BeginPlay()
 	// lock-on already smooths rotation, so avoid a second rotation delay
 	CameraBoom->bEnableCameraRotationLag = false;
 	HealthComponent->OnResourceDepleted.AddUniqueDynamic(this, &ASetCharacter::Die);
+	StaffCombat->OnStaffHit.AddUniqueDynamic(this, &ASetCharacter::HandleStaffHit);
 	Super::BeginPlay();
 
 	UProjectEgyptGameInstance* GameInstance = GetGameInstance<UProjectEgyptGameInstance>();
@@ -116,6 +117,7 @@ void ASetCharacter::BeginPlay()
 		{
 			ApplyPersistentState(State);
 		}
+		GameInstance->SavePlayer(this);
 	}
 }
 
@@ -159,6 +161,10 @@ float ASetCharacter::TakeDamage(float DamageAmount, const FDamageEvent& DamageEv
 	{
 		return 0.f;
 	}
+
+	//reset combat
+	RefreshCombat();
+
 	// resolve guard and parry before applying damage
 	if (DamageEvent.IsOfType(FPointDamageEvent::ClassID))
 	{
@@ -265,7 +271,7 @@ void ASetCharacter::Die()
 	}
 }
 
-void ASetCharacter::Threaten()
+void ASetCharacter::RefreshCombat()
 {
 	TimeUntilCombatMusicEnd = std::max(TimeUntilCombatMusicEnd, CombatMusicTrailoff);
 }
@@ -377,6 +383,8 @@ void ASetCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	{
 		if (ULocalPlayer* LocalPlayer = PlayerController->GetLocalPlayer())
 		{
+			PlayerController->SetInputMode(FInputModeGameOnly());
+			PlayerController->SetShowMouseCursor(false);
 			if (UEnhancedInputLocalPlayerSubsystem* InputSubsystem = LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>())
 			{
 				InputSubsystem->AddMappingContext(DefaultMappingContext, 0);
@@ -1048,6 +1056,17 @@ UHealthComponent* ASetCharacter::GetHealthComponent() const
 	return HealthComponent;
 }
 
+bool ASetCharacter::IsInCombat() const
+{
+	return TimeUntilCombatMusicEnd > 0.f;
+}
+
+
+void ASetCharacter::HandleStaffHit(AActor* Target, int32 ComboHit, float Damage)
+{
+	RefreshCombat();
+}
+
 //this captures current state of the player such as his mana, health etc.
 FPlayerPersistentState ASetCharacter::CapturePersistentState() const
 {
@@ -1055,7 +1074,7 @@ FPlayerPersistentState ASetCharacter::CapturePersistentState() const
 	CurrentPlayerState.Health = HealthComponent->GetResourceValue();
 	CurrentPlayerState.Mana = ManaComponent->GetResourceValue();
 	PlayerAbilityComponent->WriteState(CurrentPlayerState);
-	CurrentPlayerState.Level = FSoftObjectPath(GetWorld());
+	CurrentPlayerState.Level = FSoftObjectPath(UWorld::RemovePIEPrefix(GetWorld()->GetPathName()));
 	CurrentPlayerState.Transform = GetActorTransform();	
 	return CurrentPlayerState;
 }

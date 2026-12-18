@@ -170,6 +170,17 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 		Cooldown =  FMath::Max(0.f, Cooldown - DeltaSeconds);
 	}
 
+	if (Awareness != EEnemyAwareness::Unaware) 
+	{
+		ASetCharacter* Player = Cast<ASetCharacter>(TargetActor.Get());
+
+		if (Player)
+		{
+			Player->RefreshCombat();
+		}
+	}
+	
+
 	// transitions into alerted/searching come from the perception callback
 	// tick only handles what needs to happen continuously, plus the timeout back to unaware
 	switch (Awareness)
@@ -203,11 +214,6 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 			if (GetMoveStatus() == EPathFollowingStatus::Idle && GetPawn())
 			{
 				ChaseTarget();
-			}
-
-			if (ASetCharacter* Player = Cast<ASetCharacter>(Target))
-			{
-				Player->Threaten();
 			}
 		}
 		break;
