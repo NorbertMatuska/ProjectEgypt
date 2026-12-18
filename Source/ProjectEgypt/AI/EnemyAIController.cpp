@@ -170,6 +170,12 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 		Cooldown =  FMath::Max(0.f, Cooldown - DeltaSeconds);
 	}
 
+	//while enemy remembers the target, play combat music
+	if (ASetCharacter* Player = Cast<ASetCharacter>(TargetActor.Get()))
+	{
+		Player->MusicThreaten();
+	}
+
 	// transitions into alerted/searching come from the perception callback
 	// tick only handles what needs to happen continuously, plus the timeout back to unaware
 	switch (Awareness)
@@ -205,10 +211,6 @@ void AEnemyAIController::Tick(float DeltaSeconds)
 				ChaseTarget();
 			}
 
-			if (ASetCharacter* Player = Cast<ASetCharacter>(Target))
-			{
-				Player->Threaten();
-			}
 		}
 		break;
 
