@@ -21,6 +21,7 @@
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
+#include "PlayerPersistentState.h"
 
 // Sets default values for this component's properties
 UPlayerAbilityComponent::UPlayerAbilityComponent()
@@ -138,6 +139,32 @@ void UPlayerAbilityComponent::RemoveAbilityHUD()
 	}
 	AbilityHUD.Reset();
 	HUDPlayer.Reset();
+}
+
+void UPlayerAbilityComponent::WriteState(FPlayerPersistentState& State) const
+{
+	State.CooldownsRemaining.Reset();
+	State.UnlockedAbilities = UnlockedAbilities;
+	const float Now = GetWorld()->GetTimeSeconds();
+	for (const TPair<EPlayerAbilityType, float>& Pair : PlayerAbilityCooldowns)
+	{
+		const float Remaining = Pair.Value - Now;
+		if (Remaining > 0) 
+		{
+			State.CooldownsRemaining.Add(Pair.Key, Remaining);
+		}
+	}
+}
+
+void UPlayerAbilityComponent::ReadState(const FPlayerPersistentState& State)
+{
+	UnlockedAbilities.Append(State.UnlockedAbilities);
+	const float Now = GetWorld()->GetTimeSeconds();
+	for (const TPair<EPlayerAbilityType, float>& Pair : State.CooldownsRemaining)
+	{
+		const float AbilityCooldown = Now + Pair.Value;
+		PlayerAbilityCooldowns.Add(Pair.Key, AbilityCooldown);
+	}
 }
 
 

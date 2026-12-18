@@ -24,6 +24,7 @@ class UHealthComponent;
 class UPlayerNoiseComponent;
 class UPlayerAbilityComponent;
 class UPlayerManaComponent;
+struct FPlayerPersistentState;
 
 UCLASS()
 class PROJECTEGYPT_API ASetCharacter : public ACharacter
@@ -61,13 +62,20 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Hit Reaction")
 	bool IsHitReacting() const { return bIsHitReacting; }
 
-	// causes combat layer of music to play for some time
-	UFUNCTION(BlueprintCallable)
-	void MusicThreaten();
+	// refreshes combat, which makes combat music play longer and makes game unable to autosave
+	UFUNCTION(BlueprintCallable, Category = "Combat")
+	void RefreshCombat();
 
 	AActor* GetLockOnTarget() const;
 
 	UHealthComponent* GetHealthComponent() const;
+
+	UFUNCTION(BlueprintPure, Category = "Combat")
+	bool IsInCombat() const;
+
+	FPlayerPersistentState CapturePersistentState() const;
+
+	void ApplyPersistentState(const FPlayerPersistentState& State);
 
 protected:
 	virtual void BeginPlay() override;
@@ -319,6 +327,9 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimMontage> HitReactionMontage;
 	FTimerHandle HitReactionTimerHandle;
+
+	UFUNCTION()
+	void HandleStaffHit(AActor* Target, int32 ComboHit, float Damage);
 
 	void RefreshGuardMovementSpeed();
 	void TestDeath(FKey Key, FInputActionValue Value);

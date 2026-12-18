@@ -43,3 +43,13 @@ void UResourceComponent::UpdateResourceValue(float ResourceDelta) {
 		OnResourceDepleted.Broadcast();
 	}
 }
+
+void UResourceComponent::SetResourceValue(float NewValue)
+{
+	if (!FMath::IsFinite(NewValue))
+	{
+		return;
+	}
+	ResourceValue = FMath::Clamp(NewValue, 0.f, MaxResourceValue);
+	OnResourceChanged.Broadcast(ResourceValue, MaxResourceValue);
+}
