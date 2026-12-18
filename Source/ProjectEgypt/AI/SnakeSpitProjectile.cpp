@@ -5,9 +5,11 @@
 #include "Components/StaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "NiagaraFunctionLibrary.h"
+#include "NiagaraComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -43,9 +45,29 @@ ASnakeSpitProjectile::ASnakeSpitProjectile()
 	WarningRing->SetStaticMesh(Cube.Object);
 	Movement = CreateDefaultSubobject<UProjectileMovementComponent>(TEXT("ProjectileMovement"));
 	Movement->SetUpdatedComponent(Collision);
-	Movement->bRotationFollowsVelocity = false;
+	Movement->bRotationFollowsVelocity = true;
+	Movement->bAutoActivate = false;
 	Movement->bForceSubStepping = true;
 	Movement->ProjectileGravityScale = 0.2f;
+	FlightEffect = CreateDefaultSubobject<UNiagaraComponent>(TEXT("FlightEffect"));
+	FlightEffect->SetupAttachment(Collision);
+	FlightEffect->SetAutoActivate(false);
+	PuddleEffect = CreateDefaultSubobject<UNiagaraComponent>(TEXT("PuddleEffect"));
+	PuddleEffect->SetupAttachment(Collision);
+	PuddleEffect->SetAbsolute(false, false, true);
+	PuddleEffect->SetAutoActivate(false);
+}
+
+void ASnakeSpitProjectile::SetFlightEffects(UNiagaraSystem* Head, UNiagaraSystem* Trail, const FVector& HeadScale)
+{
+	FlightEffect->SetAsset(Head);
+	FlightEffect->SetRelativeScale3D(HeadScale.ComponentMax(FVector(0.01f)));
+	TrailVFX = Trail;
+}
+
+void ASnakeSpitProjectile::SetPuddleEffect(UNiagaraSystem* Effect)
+{
+	PuddleEffect->SetAsset(Effect);
 }
 
 void ASnakeSpitProjectile::BeginPlay()
@@ -59,6 +81,8 @@ void ASnakeSpitProjectile::BeginPlay()
 
 void ASnakeSpitProjectile::EndPlay(const EEndPlayReason::Type Reason)
 {
+	StopFlightEffects(Reason == EEndPlayReason::Destroyed);
+	PuddleEffect->DeactivateImmediate();
 	// expired projectiles also start recovery
 	if (Reason == EEndPlayReason::Destroyed)
 	{
@@ -75,7 +99,24 @@ void ASnakeSpitProjectile::Launch(const FVector& Velocity, const FSnakeSpitSetti
 	if (Material) Visual->SetMaterial(0, Material);
 	Movement->ProjectileGravityScale = FMath::Max(0.f, Settings.GravityScale);
 	Movement->Velocity = Velocity;
+	LaunchVelocity = Velocity;
+	SetActorRotation(Velocity.Rotation());
 	Movement->Activate();
+	if (FlightEffect->GetAsset())
+	{
+		Visual->SetVisibility(false);
+		FlightEffect->Activate();
+	}
+	if (TrailVFX)
+	{
+		ActiveTrail = UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, TrailVFX, GetActorLocation(), GetActorRotation(), FVector::OneVector, true, false);
+		if (ActiveTrail.IsValid())
+		{
+			ActiveTrail->SetAbsolute(false, false, true);
+			ActiveTrail->AttachToComponent(Collision, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+			ActiveTrail->Activate();
+		}
+	}
 	if (bVisualOnly)
 	{
 		SetLifeSpan(0.8f);
@@ -83,6 +124,19 @@ void ASnakeSpitProjectile::Launch(const FVector& Velocity, const FSnakeSpitSetti
 	else
 	{
 		Collision->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	}
+}
+
+void ASnakeSpitProjectile::StopFlightEffects(bool bFinishTrail)
+{
+	FlightEffect->DeactivateImmediate();
+	if (ActiveTrail.IsValid())
+	{
+		// let the last tail particles finish where the projectile stopped
+		ActiveTrail->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+		if (bFinishTrail) ActiveTrail->Deactivate();
+		else ActiveTrail->DestroyComponent();
+		ActiveTrail.Reset();
 	}
 }
 
@@ -129,7 +183,7 @@ void ASnakeSpitProjectile::FinishWarning()
 
 void ASnakeSpitProjectile::HandleHit(UPrimitiveComponent*, AActor* OtherActor, UPrimitiveComponent*, FVector, const FHitResult& Hit)
 {
-	if (OtherActor != GetOwner()) Impact(Hit.ImpactPoint);
+	if (OtherActor != GetOwner()) Impact(Hit.ImpactPoint, Hit.ImpactNormal, Hit.GetComponent(), Hit.BoneName);
 }
 
 void ASnakeSpitProjectile::HandleOverlap(UPrimitiveComponent*, AActor* OtherActor, UPrimitiveComponent*, int32, bool, const FHitResult&)
@@ -138,17 +192,52 @@ void ASnakeSpitProjectile::HandleOverlap(UPrimitiveComponent*, AActor* OtherActo
 	if (bHasImpacted || !Player || Player->IsDead() || Player->IsDodging()) return;
 	// generic damage bypasses guard; the projectile has to be dodged
 	UGameplayStatics::ApplyDamage(Player, FMath::Max(0.f, SpitSettings.Damage), GetInstigatorController(), this, nullptr);
-	Impact(Player->GetActorLocation());
+	const UCapsuleComponent* Capsule = Player->GetCapsuleComponent();
+	const FVector Axis = Capsule->GetUpVector();
+	const float Radius = Capsule->GetScaledCapsuleRadius();
+	const float HalfSegment = FMath::Max(0.f, Capsule->GetScaledCapsuleHalfHeight() - Radius);
+	const FVector Centre = Capsule->GetComponentLocation();
+	const FVector Closest = FMath::ClosestPointOnSegment(GetActorLocation(), Centre - Axis * HalfSegment, Centre + Axis * HalfSegment);
+	FVector Normal = (GetActorLocation() - Closest).GetSafeNormal();
+	if (Normal.IsNearlyZero()) Normal = -GetActorForwardVector();
+	const FVector Location = Closest + Normal * Radius;
+	USkeletalMeshComponent* Mesh = Player->GetMesh();
+	Impact(Location, Normal, Mesh, Mesh ? Mesh->FindClosestBone(Location) : NAME_None);
 }
 
-void ASnakeSpitProjectile::Impact(const FVector& Location)
+void ASnakeSpitProjectile::Impact(const FVector& Location, const FVector& Normal, USceneComponent* Surface, FName Bone)
 {
 	if (bHasImpacted) return;
 	bHasImpacted = true;
+	// keep the incoming motion before movement is stopped
+	FVector IncomingVelocity = Movement->Velocity.IsNearlyZero() ? LaunchVelocity : Movement->Velocity;
+	if (IncomingVelocity.IsNearlyZero()) IncomingVelocity = -Normal.GetSafeNormal() * SpitSettings.Speed;
+	FVector SurfaceNormal = Normal.GetSafeNormal();
+	if (SurfaceNormal.IsNearlyZero()) SurfaceNormal = FVector::UpVector;
+	StopFlightEffects(true);
 	Movement->StopMovementImmediately();
 	Movement->Deactivate();
 	Collision->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	if (ImpactVFX) UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, ImpactVFX, Location);
+	if (ImpactVFX)
+	{
+		const FVector SplashPoint = Location + SurfaceNormal * 3.f;
+		const FRotator Rotation = FRotationMatrix::MakeFromZ(SurfaceNormal).Rotator();
+		UNiagaraComponent* Splash = Surface
+			? UNiagaraFunctionLibrary::SpawnSystemAttached(ImpactVFX, Surface, Bone, SplashPoint, Rotation, EAttachLocation::KeepWorldPosition, true, false)
+			: UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, ImpactVFX, SplashPoint, Rotation, FVector::OneVector, true, false);
+		if (Splash)
+		{
+			// local-space flecks follow the hit surface without inheriting bone scale
+			Splash->SetAbsolute(false, false, true);
+			Splash->SetWorldScale3D(FVector::OneVector);
+			const float OutwardSpeed = FMath::Clamp(-FVector::DotProduct(IncomingVelocity, SurfaceNormal) * 0.15f, 60.f, 200.f);
+			const FVector SplashVelocity = FVector::VectorPlaneProject(IncomingVelocity, SurfaceNormal) * 0.35f + SurfaceNormal * OutwardSpeed;
+			Splash->SetVariableVec3(TEXT("User.ImpactVelocity"), IncomingVelocity);
+			Splash->SetVariableVec3(TEXT("User.SplashVelocity"), SplashVelocity);
+			Splash->SetVariableVec3(TEXT("User.ImpactNormal"), SurfaceNormal);
+			Splash->Activate();
+		}
+	}
 	if (ASnakeBoss* Boss = Cast<ASnakeBoss>(GetOwner()); IsValid(Boss)) Boss->NotifySpitResolved(this);
 	if (!bCreatesPuddle)
 	{
@@ -169,7 +258,19 @@ void ASnakeSpitProjectile::Impact(const FVector& Location)
 	SetActorRotation(Floor.ImpactNormal.Rotation() - FRotator(90.f, 0.f, 0.f));
 	Visual->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder")));
 	Visual->SetRelativeScale3D(FVector(FMath::Max(1.f, SpitSettings.Radius) / 50.f, FMath::Max(1.f, SpitSettings.Radius) / 50.f, 0.02f));
-	SetLifeSpan(FMath::Max(0.1f, SpitSettings.Duration));
+	const float Duration = FMath::Max(0.1f, SpitSettings.Duration);
+	if (PuddleEffect->GetAsset())
+	{
+		const float Radius = FMath::Max(1.f, SpitSettings.Radius);
+		// keep the pool footprint and lifetime matched to its damage area
+		PuddleEffect->SetVariableFloat(TEXT("User.PuddleRadius"), Radius);
+		PuddleEffect->SetVariableFloat(TEXT("User.PuddleDuration"), Duration);
+		PuddleEffect->SetVariableFloat(TEXT("User.BubbleRadius"), FMath::Max(0.f, Radius - 15.f));
+		PuddleEffect->Activate(true);
+		Visual->SetVisibility(false);
+	}
+	else Visual->SetVisibility(true);
+	SetLifeSpan(Duration);
 	// leave a grace interval after impact instead of dealing two hits at once
 	GetWorldTimerManager().SetTimer(PuddleTimer, this, &ThisClass::DamagePuddle, FMath::Max(0.1f, SpitSettings.TickInterval), true);
 }

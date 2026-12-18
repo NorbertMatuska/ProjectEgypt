@@ -1,6 +1,7 @@
 #include "StaffCombatComponent.h"
 
 #include "SetCharacter.h"
+#include "PlayerAbilityComponent.h"
 #include "AI/EnemyCharacter.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
@@ -22,6 +23,12 @@
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
 #include "UObject/ConstructorHelpers.h"
+
+bool UStaffCombatComponent::ShouldUseUpperBodyPose() const
+{
+	const UPlayerAbilityComponent* Abilities = GetOwner() ? GetOwner()->FindComponentByClass<UPlayerAbilityComponent>() : nullptr;
+	return bIsGuarding || (Abilities && Abilities->IsMobileCasting());
+}
 
 UStaffCombatComponent::UStaffCombatComponent()
 {

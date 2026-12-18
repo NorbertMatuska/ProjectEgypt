@@ -10,9 +10,11 @@ class ASetCharacter;
 class USphereComponent;
 class UMaterialInterface;
 class UNiagaraSystem;
+class UNiagaraComponent;
 class ULocalPlayer;
 class SWidget;
 class UCapsuleComponent;
+class AGlyphDrawActor;
 
 UENUM(BlueprintType)
 enum class ESnakeBossAction : uint8
@@ -43,6 +45,7 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Boss") TObjectPtr<USphereComponent> HeadHitbox;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Boss") TObjectPtr<UStaticMeshComponent> SpitCharge;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Boss") TObjectPtr<UNiagaraComponent> SpitChargeEffect;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Boss") TObjectPtr<UCapsuleComponent> BodyCollision;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Boss") TObjectPtr<UCapsuleComponent> HeadCollision;
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Appearance", meta = (ClampMin = "0.1")) float BossSize = 2.f;
@@ -90,6 +93,12 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Spit", meta = (ClampMin = "0")) float SpitCooldown = 4.f;
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Spit") TObjectPtr<UMaterialInterface> SpitMaterial;
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Spit") TObjectPtr<UNiagaraSystem> SpitImpactEffect;
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Spit") TObjectPtr<UNiagaraSystem> SpitHeadEffect;
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Spit") TObjectPtr<UNiagaraSystem> SpitTrailEffect;
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Spit") TObjectPtr<UNiagaraSystem> SpitPuddleEffect;
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Spit") FVector SpitHeadScale = FVector(1.5f, 1.f, 1.f);
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Spit|Rune") TSubclassOf<AGlyphDrawActor> PoisonGlyphClass;
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Spit|Rune", meta = (ClampMin = "0.1")) float PoisonGlyphScale = 1.5f;
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Phases", meta = (ClampMin = "1", ClampMax = "3")) int32 PhaseCount = 2;
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Phases", meta = (ClampMin = "0.1")) float PhaseTransitionDuration = 1.5f;
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Phases", meta = (ClampMin = "0", Units = "s")) float PhaseEmptyHoldTime = 0.15f;
@@ -115,6 +124,10 @@ private:
 	void UpdateFacing(ASetCharacter* Target, float DeltaSeconds);
 	void ResolveBite(ASetCharacter* Target);
 	void ReleaseSpit(ASetCharacter* Target);
+	void UpdateSpitCharge(bool bActive, float Scale = 1.f);
+	void StartPoisonGlyph(float Duration);
+	void UpdatePoisonGlyph();
+	UPROPERTY(Transient) TObjectPtr<AGlyphDrawActor> ActivePoisonGlyph;
 	void ClearSpit();
 	void CreateBossHUD(ASetCharacter* Player);
 	void RemoveBossHUD();

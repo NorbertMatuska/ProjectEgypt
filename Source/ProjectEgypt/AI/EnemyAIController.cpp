@@ -547,6 +547,7 @@ int32 AEnemyAIController::SelectWeightedAbility(float DistanceToTarget, float Se
 		return DistanceToTarget >= Ability.MinRange && DistanceToTarget <= Ability.MaxRange &&
 			AbilityCooldowns.IsValidIndex(Index) && AbilityCooldowns[Index] <= 0.f &&
 			FMath::IsFinite(Ability.SelectionWeight) && Ability.SelectionWeight > 0.f &&
+			(Ability.AbilityType != EEnemyAbilityType::SkyLaser || LineOfSightTo(TargetActor.Get())) &&
 			(Ability.AbilityType != EEnemyAbilityType::LeapSlam || Enemy->GetCharacterMovement()->IsMovingOnGround());
 	};
 	double TotalWeight = 0.0;
@@ -830,6 +831,20 @@ void AEnemyAIController::ChaseTarget()
 {
 	if (AActor* Target = TargetActor.Get())
 	{
+		if (const AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(GetPawn()); Enemy && LineOfSightTo(Target))
+		{
+			const float Distance = FVector::Dist(Enemy->GetActorLocation(), Target->GetActorLocation());
+			for (const FEnemyAbility& Ability : Enemy->GetAbilities())
+			{
+				if (Ability.AbilityType == EEnemyAbilityType::SkyLaser && Ability.SelectionWeight > 0.f &&
+					Distance >= Ability.MinRange && Distance <= Ability.MaxRange)
+				{
+					// casters wait at range between spells instead of running into melee
+					StopMovement();
+					return;
+				}
+			}
+		}
 		MoveTo(BuildChaseMoveRequest(Target));
 	}
 }

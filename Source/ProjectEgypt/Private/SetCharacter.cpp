@@ -34,11 +34,19 @@
 #include "AI/PlayerNoiseComponent.h"
 #include "PlayerAbilityComponent.h"
 #include "PlayerManaComponent.h"
+#include "GlyphDrawActor.h"
+#include "Blueprint/UserWidget.h"
+#include "Blueprint/WidgetBlueprintLibrary.h"
+#include "Materials/MaterialInterface.h"
 #include "PlayerPersistentState.h"
 #include "ProjectEgyptGameInstance.h"
 
 ASetCharacter::ASetCharacter()
 {
+	static ConstructorHelpers::FClassFinder<AGlyphDrawActor> DeathRune(TEXT("/Game/efekty/NS_Glyphs/BP_DeathGlyph"));
+	if (DeathRune.Succeeded()) DeathGlyphClass = DeathRune.Class;
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> DeathBlack(TEXT("/Game/efekty/NS_Glyphs/M_DeathBackdrop"));
+	if (DeathBlack.Succeeded()) DeathBackdropMaterial = DeathBlack.Object;
 	PrimaryActorTick.bCanEverTick = true;
 	GetCapsuleComponent()->InitCapsuleSize(42.f, 96.f);
 
@@ -131,6 +139,7 @@ void ASetCharacter::OnConstruction(const FTransform& Transform)
 
 void ASetCharacter::EndPlay(const EEndPlayReason::Type Reason)
 {
+	StopDeathPresentation();
 	StopPoisonFlash();
 	ResetExecuteCamera();
 	Super::EndPlay(Reason);
@@ -143,11 +152,13 @@ void ASetCharacter::Tick(float DeltaTime)
 	UpdateLockOnCameraFraming(DeltaTime);
 	UpdateLockOnLocomotion(DeltaTime);
 	UpdateCombatMusic(DeltaTime);
-	UpdateExecuteCamera(DeltaTime);
+	// keep the execute camera smooth during its time slowdown
+	UpdateExecuteCamera(GetWorld()->GetTime().GetDeltaRealTimeSeconds());
 }
 
 void ASetCharacter::UnPossessed()
 {
+	StopDeathPresentation();
 	StopPoisonFlash();
 	ResetExecuteCamera();
 	DodgeInvulnerableUntil = 0.0;
@@ -400,6 +411,43 @@ void ASetCharacter::Die()
 	{
 		GetMesh()->PlayAnimation(DeathAnimation, false);
 	}
+	StartDeathPresentation();
+}
+
+void ASetCharacter::StartDeathPresentation()
+{
+	APlayerController* Player = Cast<APlayerController>(GetController());
+	if (!Player || !Player->IsLocalController() || !DeathGlyphClass || IsValid(DeathGlyph)) return;
+	FActorSpawnParameters Params;
+	Params.Owner = this;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	DeathGlyph = GetWorld()->SpawnActor<AGlyphDrawActor>(DeathGlyphClass, GetActorTransform(), Params);
+	if (!IsValid(DeathGlyph)) return;
+	DeathGlyph->BeginDeathPresentation(Player, DeathBackdropMaterial, DeathScreenFadeTime);
+	StopPoisonFlash();
+	// hide the resource hud without removing anyone else's menus
+	TArray<UUserWidget*> Widgets;
+	if (UClass* HUDClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/UMG/WBP_HUD.WBP_HUD_C")))
+	{
+		UWidgetBlueprintLibrary::GetAllWidgetsOfClass(this, Widgets, HUDClass, true);
+		for (UUserWidget* Widget : Widgets)
+		{
+			if (Widget->GetOwningPlayer() != Player) continue;
+			HiddenDeathWidgets.Add(Widget, Widget->GetVisibility());
+			Widget->SetVisibility(ESlateVisibility::Collapsed);
+		}
+	}
+}
+
+void ASetCharacter::StopDeathPresentation()
+{
+	if (IsValid(DeathGlyph)) DeathGlyph->Destroy();
+	DeathGlyph = nullptr;
+	for (const auto& Entry : HiddenDeathWidgets)
+	{
+		if (UUserWidget* Widget = Entry.Key.Get()) Widget->SetVisibility(Entry.Value);
+	}
+	HiddenDeathWidgets.Empty();
 }
 
 void ASetCharacter::RefreshCombat()
@@ -608,7 +656,7 @@ void ASetCharacter::DeliverTestAttack()
 
 void ASetCharacter::DodgeSprintPressed()
 {
-	if (bIsDead || bIsHitReacting || bDodgeSprintHeld || PlayerAbilityComponent->IsCasting())
+	if (bIsDead || bIsHitReacting || bDodgeSprintHeld || PlayerAbilityComponent->BlocksMovement())
 	{
 		return;
 	}
@@ -679,6 +727,7 @@ void ASetCharacter::StartDodge()
 	StaffCombat->StopGuard();
 	StaffCombat->CancelAttack();
 	FVector DodgeDirection = DesiredMovementDirection.GetSafeNormal2D();
+	if (PlayerAbilityComponent->IsMobileCasting()) PlayerAbilityComponent->CancelCurrentAbility();
 	if (DodgeDirection.IsNearlyZero())
 	{
 		DodgeDirection = GetPendingMovementInputVector().GetSafeNormal2D();
@@ -771,7 +820,7 @@ void ASetCharacter::Move(const FInputActionValue& Value)
 	DesiredMovementDirection = MovementRotation.GetUnitAxis(EAxis::X) * MovementInput.Y +
 		MovementRotation.GetUnitAxis(EAxis::Y) * MovementInput.X;
 	StaffCombat->SetMovementIntent(!DesiredMovementDirection.IsNearlyZero());
-	if (!StaffCombat->IsAttacking() && !PlayerAbilityComponent->IsCasting())
+	if (!StaffCombat->IsAttacking() && !PlayerAbilityComponent->BlocksMovement())
 	{
 		AddMovementInput(DesiredMovementDirection, 1.f);
 	}
@@ -786,7 +835,8 @@ void ASetCharacter::StopMoving()
 
 void ASetCharacter::Look(const FInputActionValue& Value)
 {
-	if (!Controller || bIsLockedOn)
+	// keep the finished death screen still, without locking the next pawn's input
+	if (!Controller || bIsLockedOn || (bIsDead && IsValid(DeathGlyph) && DeathGlyph->IsDeathFadeComplete()))
 	{
 		return;
 	}

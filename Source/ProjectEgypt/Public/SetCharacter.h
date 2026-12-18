@@ -18,12 +18,16 @@ class UJumpAnimationComponent;
 struct FInputActionValue;
 struct FKey;
 enum class EPlayerAbilityType : uint8;
+enum class ESlateVisibility : uint8;
 
 class UResourceComponent;
 class UHealthComponent;
 class UPlayerNoiseComponent;
 class UPlayerAbilityComponent;
 class UPlayerManaComponent;
+class AGlyphDrawActor;
+class UUserWidget;
+class UMaterialInterface;
 struct FPlayerPersistentState;
 
 UCLASS()
@@ -108,6 +112,12 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Death")
 	TObjectPtr<UAnimSequence> DeathAnimation;
+	UPROPERTY(EditDefaultsOnly, Category = "Death|Presentation")
+	TSubclassOf<AGlyphDrawActor> DeathGlyphClass;
+	UPROPERTY(EditDefaultsOnly, Category = "Death|Presentation")
+	TObjectPtr<UMaterialInterface> DeathBackdropMaterial;
+	UPROPERTY(EditDefaultsOnly, Category = "Death|Presentation", meta = (ClampMin = "0.01", Units = "s"))
+	float DeathScreenFadeTime = 2.5f;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI")
 	TObjectPtr<UPlayerNoiseComponent> NoiseComponent;
@@ -131,11 +141,11 @@ protected:
 	FLinearColor PoisonFlashColor = FLinearColor(0.05f, 0.65f, 0.02f);
 
 	UPROPERTY(EditDefaultsOnly, Category = "Combat|Execute Camera", meta = (ClampMin = "0", ClampMax = "60"))
-	float ExecuteCameraZoomAmount = 36.f;
+	float ExecuteCameraZoomAmount = 24.f;
 	UPROPERTY(EditDefaultsOnly, Category = "Combat|Execute Camera", meta = (ClampMin = "0.01", Units = "s"))
-	float ExecuteCameraBlendInTime = 0.25f;
+	float ExecuteCameraBlendInTime = 0.45f;
 	UPROPERTY(EditDefaultsOnly, Category = "Combat|Execute Camera", meta = (ClampMin = "0.01", Units = "s"))
-	float ExecuteCameraBlendOutTime = 0.4f;
+	float ExecuteCameraBlendOutTime = 0.65f;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Hit Reaction")
 	bool bIsHitReacting = false;
@@ -333,6 +343,10 @@ private:
 
 	void RefreshGuardMovementSpeed();
 	void TestDeath(FKey Key, FInputActionValue Value);
+	void StartDeathPresentation();
+	void StopDeathPresentation();
+	UPROPERTY(Transient) TObjectPtr<AGlyphDrawActor> DeathGlyph;
+	TMap<TWeakObjectPtr<UUserWidget>, ESlateVisibility> HiddenDeathWidgets;
 	void TestIncomingAttack(FKey Key, FInputActionValue Value);
 	void DeliverTestAttack();
 	void Move(const FInputActionValue& Value);
