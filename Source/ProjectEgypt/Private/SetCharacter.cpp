@@ -393,6 +393,7 @@ void ASetCharacter::Die()
 		return;
 	}
 	bIsDead = true;
+	HealthComponent->PlayDeathSound();
 	EndHitReaction();
 	SetCanBeDamaged(false);
 	GetWorldTimerManager().ClearTimer(TestAttackTimerHandle);

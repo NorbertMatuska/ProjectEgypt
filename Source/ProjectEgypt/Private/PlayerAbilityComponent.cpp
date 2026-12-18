@@ -232,6 +232,8 @@ void UPlayerAbilityComponent::TryActivateAbility(EPlayerAbilityType Type)
 	{
 		PlayerCharacter->BeginExecuteCamera();
 		StartExecuteGlyph(Ability->CastDuration);
+		// cast feedback also plays on practice targets without health
+		UGameplayStatics::PlaySoundAtLocation(this, SoundSpellExecute, PlayerCharacter->GetActorLocation(), 1.0f, 1.0f);
 		StartExecuteSlowdown();
 	}
 	if (Type == EPlayerAbilityType::Heal && Ability->CastDuration > 0.f)
@@ -582,7 +584,6 @@ void UPlayerAbilityComponent::ApplyAbilityEffectExecute()
 	float TargetHealth = TargetHealthComponent->GetResourceValue();
 	if (TargetHealth <= 0) return;
 	UGameplayStatics::ApplyDamage(Target, TargetHealth, PlayerCharacter->GetController(), PlayerCharacter, UDamageType::StaticClass());
-	UGameplayStatics::PlaySoundAtLocation(this, SoundSpellExecute, Target->GetActorLocation(), 1.0f, 1.0f);
 }
 
 void UPlayerAbilityComponent::ApplyAbilityEffectFireball()
