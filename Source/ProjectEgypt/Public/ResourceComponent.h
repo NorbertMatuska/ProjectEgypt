@@ -48,5 +48,7 @@ public:
 	UFUNCTION(BlueprintCallable)
 	void UpdateResourceValue(float Amount);
 
+	UFUNCTION(BlueprintCallable)
+	void SetResourceValue(float NewValue);
 		
 };

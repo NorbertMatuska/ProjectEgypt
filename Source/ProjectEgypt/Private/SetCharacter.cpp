@@ -38,6 +38,8 @@
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Materials/MaterialInterface.h"
+#include "PlayerPersistentState.h"
+#include "ProjectEgyptGameInstance.h"
 
 ASetCharacter::ASetCharacter()
 {
@@ -114,7 +116,19 @@ void ASetCharacter::BeginPlay()
 	// lock-on already smooths rotation, so avoid a second rotation delay
 	CameraBoom->bEnableCameraRotationLag = false;
 	HealthComponent->OnResourceDepleted.AddUniqueDynamic(this, &ASetCharacter::Die);
+	StaffCombat->OnStaffHit.AddUniqueDynamic(this, &ASetCharacter::HandleStaffHit);
 	Super::BeginPlay();
+
+	UProjectEgyptGameInstance* GameInstance = GetGameInstance<UProjectEgyptGameInstance>();
+	if (GameInstance) 
+	{
+		FPlayerPersistentState State;
+		if (GameInstance->ConsumePlayerState(State)) 
+		{
+			ApplyPersistentState(State);
+		}
+		GameInstance->SavePlayer(this);
+	}
 }
 
 void ASetCharacter::OnConstruction(const FTransform& Transform)
@@ -199,6 +213,10 @@ float ASetCharacter::TakeDamage(float DamageAmount, const FDamageEvent& DamageEv
 	{
 		return 0.f;
 	}
+
+	//reset combat
+	RefreshCombat();
+
 	// resolve guard and parry before applying damage
 	if (DamageEvent.IsOfType(FPointDamageEvent::ClassID))
 	{
@@ -432,7 +450,7 @@ void ASetCharacter::StopDeathPresentation()
 	HiddenDeathWidgets.Empty();
 }
 
-void ASetCharacter::Threaten()
+void ASetCharacter::RefreshCombat()
 {
 	TimeUntilCombatMusicEnd = std::max(TimeUntilCombatMusicEnd, CombatMusicTrailoff);
 }
@@ -544,6 +562,8 @@ void ASetCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	{
 		if (ULocalPlayer* LocalPlayer = PlayerController->GetLocalPlayer())
 		{
+			PlayerController->SetInputMode(FInputModeGameOnly());
+			PlayerController->SetShowMouseCursor(false);
 			if (UEnhancedInputLocalPlayerSubsystem* InputSubsystem = LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>())
 			{
 				InputSubsystem->AddMappingContext(DefaultMappingContext, 0);
@@ -1234,6 +1254,45 @@ UHealthComponent* ASetCharacter::GetHealthComponent() const
 {
 	return HealthComponent;
 }
+
+bool ASetCharacter::IsInCombat() const
+{
+	return TimeUntilCombatMusicEnd > 0.f;
+}
+
+
+void ASetCharacter::HandleStaffHit(AActor* Target, int32 ComboHit, float Damage)
+{
+	RefreshCombat();
+}
+
+//this captures current state of the player such as his mana, health etc.
+FPlayerPersistentState ASetCharacter::CapturePersistentState() const
+{
+	FPlayerPersistentState CurrentPlayerState;
+	CurrentPlayerState.Health = HealthComponent->GetResourceValue();
+	CurrentPlayerState.Mana = ManaComponent->GetResourceValue();
+	PlayerAbilityComponent->WriteState(CurrentPlayerState);
+	CurrentPlayerState.Level = FSoftObjectPath(UWorld::RemovePIEPrefix(GetWorld()->GetPathName()));
+	CurrentPlayerState.Transform = GetActorTransform();	
+	return CurrentPlayerState;
+}
+
+//this applies current state of the player such as his mana, health etc.
+void ASetCharacter::ApplyPersistentState(const FPlayerPersistentState& State) {
+	HealthComponent->SetResourceValue(State.Health);
+	ManaComponent->SetResourceValue(State.Mana);
+	PlayerAbilityComponent->ReadState(State);
+	if (State.bHasTransform)
+	{
+		SetActorTransform(State.Transform);
+		if(Controller)
+		{
+			Controller->SetControlRotation(State.Transform.Rotator());
+		}
+	}
+}
+
 
 void ASetCharacter::HealPressed() 
 {

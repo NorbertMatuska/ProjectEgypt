@@ -9,7 +9,8 @@ UENUM(BlueprintType)
 enum class EEnemyAbilityType : uint8
 {
 	Melee,
-	LeapSlam
+	LeapSlam,
+	SkyLaser
 };
 
 // one thing an enemy can do to the player: a melee swing, a spell, a lunge...
@@ -102,11 +103,17 @@ struct PROJECTEGYPT_API FEnemyAbility
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Leap", meta = (ClampMin = "1.0", Units = "cm"))
 	float MaxLeapDistance = 650.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Leap", meta = (ClampMin = "1.0", Units = "cm"))
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Area", meta = (ClampMin = "1.0", Units = "cm"))
 	float ImpactRadius = 220.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Leap", meta = (ClampMin = "0.0", Units = "cm"))
 	float ImpactHeight = 35.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Sky Laser", meta = (ClampMin = "100.0", Units = "cm", EditCondition = "AbilityType == EEnemyAbilityType::SkyLaser"))
+	float LaserHeight = 1800.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Sky Laser", meta = (ClampMin = "0.05", Units = "s", EditCondition = "AbilityType == EEnemyAbilityType::SkyLaser"))
+	float LaserDuration = 0.3f;
 
 	float GetPlayRate() const { return FMath::Max(0.1f, MontagePlayRate); }
 	float GetWindupDuration() const { return FMath::Max(0.f, WindupTime) / GetPlayRate(); }

@@ -172,6 +172,7 @@ void ASnakeBoss::Tick(float DeltaSeconds)
 	}
 	bEngaged = true;
 	CreateBossHUD(Target);
+	Target->RefreshCombat();
 	if (Action == ESnakeBossAction::Recovering)
 	{
 		ActionTime += DeltaSeconds;
