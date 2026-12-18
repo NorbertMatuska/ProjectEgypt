@@ -10,6 +10,8 @@ class UMaterialInterface;
 class UMaterialInstanceDynamic;
 class UProceduralMeshComponent;
 class UStaticMeshComponent;
+class UNiagaraSystem;
+class UCameraShakeBase;
 struct FEnemyAbility;
 
 UCLASS()
@@ -47,11 +49,18 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<AGlyphDrawActor> Glyph;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UNiagaraSystem> LaserEffect;
+
+	UPROPERTY()
+	TSubclassOf<UCameraShakeBase> CameraShake;
+
 	TWeakObjectPtr<AEnemyCharacter> Source;
 	float Radius = 130.f;
 	float Height = 1800.f;
 	float Damage = 25.f;
 	float Duration = 0.3f;
 	float Elapsed = 0.f;
+	float CameraShakeScale = 0.25f;
 	bool bFired = false;
 };

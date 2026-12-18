@@ -11,6 +11,11 @@
 #include "ProceduralMeshComponent.h"
 #include "SetCharacter.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Camera/CameraShakeBase.h"
+#include "Camera/PlayerCameraManager.h"
+#include "GameFramework/PlayerController.h"
+#include "NiagaraSystem.h"
+#include "NiagaraFunctionLibrary.h"
 
 ASkyLaserAttack::ASkyLaserAttack()
 {
@@ -36,6 +41,8 @@ ASkyLaserAttack::ASkyLaserAttack()
 	LaserMaterial = Material.Object;
 	static ConstructorHelpers::FClassFinder<AGlyphDrawActor> Rune(TEXT("/Game/efekty/NS_Glyphs/BP_SkyGlyph"));
 	GlyphClass = Rune.Class;
+	static ConstructorHelpers::FClassFinder<UCameraShakeBase> Shake(TEXT("/Game/Player/Abilities/BP_FireballImpactShake"));
+	CameraShake = Shake.Class;
 }
 
 bool ASkyLaserAttack::StartWarning(AEnemyCharacter* Caster, AActor* Target, const FEnemyAbility& Ability)
@@ -46,6 +53,8 @@ bool ASkyLaserAttack::StartWarning(AEnemyCharacter* Caster, AActor* Target, cons
 	Height = FMath::Max(100.f, Ability.LaserHeight);
 	Damage = FMath::Max(0.f, Ability.Damage);
 	Duration = FMath::Max(0.05f, Ability.LaserDuration);
+	LaserEffect = Ability.LaserEffect;
+	CameraShakeScale = FMath::Clamp(Ability.LaserCameraShakeScale, 0.f, 1.f);
 	FVector Feet = Target->GetActorLocation();
 	if (const ACharacter* Character = Cast<ACharacter>(Target))
 	{
@@ -123,6 +132,22 @@ void ASkyLaserAttack::Fire()
 	Beam->SetRelativeLocation(FVector(0, 0, Height * 0.5f));
 	Beam->SetRelativeScale3D(FVector(Radius / 50.f, Radius / 50.f, Height / 100.f));
 	Beam->SetVisibility(true);
+	if (LaserEffect)
+	{
+		// the one-shot effect finishes naturally after the beam fades
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, LaserEffect, GetActorLocation());
+	}
+	if (CameraShake && CameraShakeScale > 0.f)
+	{
+		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+		{
+			APlayerController* Player = It->Get();
+			if (!Player || !Player->IsLocalController() || !Player->PlayerCameraManager) continue;
+			const float Distance = FVector::Dist(Player->PlayerCameraManager->GetCameraLocation(), GetActorLocation());
+			const float Falloff = 1.f - FMath::Clamp((Distance - Radius) / 1400.f, 0.f, 1.f);
+			if (Falloff > 0.f) Player->PlayerCameraManager->StartCameraShake(CameraShake, CameraShakeScale * Falloff * Falloff);
+		}
+	}
 	SetActorTickEnabled(true);
 	SetLifeSpan(Duration);
 	for (TActorIterator<ASetCharacter> It(GetWorld()); It; ++It)

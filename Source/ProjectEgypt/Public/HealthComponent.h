@@ -17,6 +17,9 @@ class PROJECTEGYPT_API UHealthComponent : public UResourceComponent
 {
 	GENERATED_BODY()
 
+public:
+	void PlayDeathSound();
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -30,4 +33,5 @@ private:
 	USoundBase* HitSound;
 	UPROPERTY(EditAnywhere, meta = (AllowPrivateAccess = "true"))
 	USoundBase* DeathSound;
+	bool bDeathSoundPlayed = false;
 };
