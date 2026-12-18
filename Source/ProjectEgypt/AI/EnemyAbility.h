@@ -120,7 +120,10 @@ struct PROJECTEGYPT_API FEnemyAbility
 	TObjectPtr<UNiagaraSystem> LaserEffect;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Sky Laser", meta = (ClampMin = "0.0", ClampMax = "1.0", EditCondition = "AbilityType == EEnemyAbilityType::SkyLaser"))
-	float LaserCameraShakeScale = 0.25f;
+	float LaserCameraShakeScale = 0.45f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Sky Laser", meta = (ClampMin = "0.0", Units = "s", EditCondition = "AbilityType == EEnemyAbilityType::SkyLaser"))
+	float LaserScorchLifetime = 10.f;
 
 	float GetPlayRate() const { return FMath::Max(0.1f, MontagePlayRate); }
 	float GetWindupDuration() const { return FMath::Max(0.f, WindupTime) / GetPlayRate(); }

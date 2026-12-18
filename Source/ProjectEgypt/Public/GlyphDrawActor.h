@@ -63,6 +63,7 @@ public:
 	void RebuildDrawing();
 	UFUNCTION(BlueprintCallable, Category = "Glyph")
 	void FadeOut();
+	bool LeaveGroundImprint(UMaterialInterface* Material, float Lifetime, float FadeDuration);
 
 	void BeginCameraPresentation(APlayerController* Player);
 	void BeginDeathPresentation(APlayerController* Player, UMaterialInterface* BackdropMaterial, float FadeDuration);

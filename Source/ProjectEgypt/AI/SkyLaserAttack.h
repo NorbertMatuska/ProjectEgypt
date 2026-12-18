@@ -8,7 +8,6 @@ class AEnemyCharacter;
 class AGlyphDrawActor;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
-class UProceduralMeshComponent;
 class UStaticMeshComponent;
 class UNiagaraSystem;
 class UCameraShakeBase;
@@ -29,10 +28,7 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
-	void BuildWarningRing();
-
-	UPROPERTY(VisibleAnywhere)
-	TObjectPtr<UProceduralMeshComponent> WarningRing;
+	void StartCastShake();
 
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UStaticMeshComponent> Beam;
@@ -42,6 +38,9 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> LaserMaterial;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> ScorchMaterial;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> MaterialInstance;
@@ -55,12 +54,18 @@ private:
 	UPROPERTY()
 	TSubclassOf<UCameraShakeBase> CameraShake;
 
+	UPROPERTY()
+	TSubclassOf<UCameraShakeBase> CastCameraShake;
+
+	TArray<TWeakObjectPtr<UCameraShakeBase>> ActiveCastShakes;
+
 	TWeakObjectPtr<AEnemyCharacter> Source;
 	float Radius = 130.f;
 	float Height = 1800.f;
 	float Damage = 25.f;
 	float Duration = 0.3f;
 	float Elapsed = 0.f;
-	float CameraShakeScale = 0.25f;
+	float CameraShakeScale = 0.45f;
+	float ScorchLifetime = 10.f;
 	bool bFired = false;
 };
