@@ -26,9 +26,13 @@
 #include "Widgets/Notifications/SProgressBar.h"
 #include "Widgets/Text/STextBlock.h"
 #include "UObject/ConstructorHelpers.h"
+#include "GlyphDrawActor.h"
+#include "Camera/PlayerCameraManager.h"
 
 ASnakeBoss::ASnakeBoss()
 {
+	static ConstructorHelpers::FClassFinder<AGlyphDrawActor> PoisonRune(TEXT("/Game/efekty/NS_Glyphs/BP_PoisonGlyph"));
+	if (PoisonRune.Succeeded()) PoisonGlyphClass = PoisonRune.Class;
 	PrimaryActorTick.bCanEverTick = true;
 	AIControllerClass = nullptr;
 	AutoPossessAI = EAutoPossessAI::Disabled;
@@ -131,6 +135,7 @@ void ASnakeBoss::Tick(float DeltaSeconds)
 	const bool bMoved = !GetActorLocation().Equals(PreviousLocation, 0.1f);
 	PreviousLocation = GetActorLocation();
 	UpdateHealthDisplay(DeltaSeconds);
+	UpdatePoisonGlyph();
 	if (bIsDead) return;
 	BiteCooldownLeft = FMath::Max(0.f, BiteCooldownLeft - DeltaSeconds);
 	SpitCooldownLeft = FMath::Max(0.f, SpitCooldownLeft - DeltaSeconds);
@@ -284,6 +289,7 @@ void ASnakeBoss::StartAction(ESnakeBossAction NewAction, bool bCombo)
 	GetMesh()->PlayAnimation(Clip, false);
 	GetMesh()->SetPlayRate(PlayRate);
 	UpdateSpitCharge(!bBite, 0.5f);
+	if (!bBite) StartPoisonGlyph(ReleaseTime);
 }
 
 void ASnakeBoss::StartPoisonRain()
@@ -304,6 +310,7 @@ void ASnakeBoss::StartPoisonRain()
 	GetMesh()->SetPlayRate(0.f);
 	GetMesh()->SetPosition(0.f, false);
 	UpdateSpitCharge(true, 0.8f);
+	StartPoisonGlyph(RainWindup);
 }
 
 void ASnakeBoss::UpdatePoisonRain(ASetCharacter* Target)
@@ -553,6 +560,11 @@ void ASnakeBoss::ReleaseSpit(ASetCharacter* Target)
 
 void ASnakeBoss::UpdateSpitCharge(bool bActive, float Scale)
 {
+	if (!bActive && IsValid(ActivePoisonGlyph))
+	{
+		ActivePoisonGlyph->FadeOut();
+		ActivePoisonGlyph = nullptr;
+	}
 	SpitCharge->SetVisibility(false);
 	SpitCharge->SetHiddenInGame(true);
 	if (!bActive || !SpitHeadEffect)
@@ -565,6 +577,33 @@ void ASnakeBoss::UpdateSpitCharge(bool bActive, float Scale)
 	SpitChargeEffect->SetWorldScale3D(FVector(FMath::Max(0.01f, Scale)));
 	// keep the charge running while its size changes
 	if (!SpitChargeEffect->IsActive()) SpitChargeEffect->Activate(true);
+}
+
+void ASnakeBoss::StartPoisonGlyph(float Duration)
+{
+	if (IsValid(ActivePoisonGlyph)) ActivePoisonGlyph->Destroy();
+	ActivePoisonGlyph = nullptr;
+	if (!PoisonGlyphClass) return;
+	FActorSpawnParameters Params;
+	Params.Owner = this;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ActivePoisonGlyph = GetWorld()->SpawnActor<AGlyphDrawActor>(PoisonGlyphClass, GetMouthLocation(), FRotator::ZeroRotator, Params);
+	if (!IsValid(ActivePoisonGlyph)) return;
+	ActivePoisonGlyph->SetActorScale3D(FVector(FMath::Max(0.1f, PoisonGlyphScale)));
+	UpdatePoisonGlyph();
+	ActivePoisonGlyph->StartDrawing(FMath::Max(0.01f, Duration));
+}
+
+void ASnakeBoss::UpdatePoisonGlyph()
+{
+	if (!IsValid(ActivePoisonGlyph)) return;
+	const APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0);
+	if (!Camera) return;
+	// keep the rune readable in front of the head, clear of the charge effect
+	const FVector Anchor = GetMouthLocation() + FVector(0.f, 0.f, 80.f);
+	const FVector Facing = (Camera->GetCameraLocation() - Anchor).GetSafeNormal();
+	ActivePoisonGlyph->SetActorLocationAndRotation(Anchor + Facing * 120.f,
+		FRotationMatrix::MakeFromXZ(Facing, FVector::UpVector).ToQuat());
 }
 
 bool ASnakeBoss::IsInParryWindow() const

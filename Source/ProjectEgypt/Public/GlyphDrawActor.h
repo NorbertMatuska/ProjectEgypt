@@ -61,8 +61,12 @@ public:
 
 	UFUNCTION(CallInEditor, BlueprintCallable, Category = "Glyph")
 	void RebuildDrawing();
+	UFUNCTION(BlueprintCallable, Category = "Glyph")
+	void FadeOut();
 
 	void BeginCameraPresentation(APlayerController* Player);
+	void BeginDeathPresentation(APlayerController* Player, UMaterialInterface* BackdropMaterial, float FadeDuration);
+	bool IsDeathFadeComplete() const { return bDeathPresentation && PresentationElapsed >= DeathFadeDuration; }
 	void EndCameraPresentation(bool bCompleted);
 
 protected:
@@ -159,6 +163,10 @@ private:
 	void UpdateCameraPresentation(float DeltaSeconds);
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> StrokeInstance;
+	UPROPERTY(Transient) TObjectPtr<UProceduralMeshComponent> DeathBackdrop;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> DeathBackdropInstance;
+	bool bDeathPresentation = false;
+	float DeathFadeDuration = 2.5f;
 
 	TArray<FStrokePath> StrokePaths;
 	float TotalLength = 0.f;
@@ -166,6 +174,8 @@ private:
 	float DrawElapsed = 0.f;
 	float ActiveDrawDuration = 0.f;
 	bool bIsDrawing = false;
+	bool bWorldFading = false;
+	float WorldFadeElapsed = 0.f;
 	FBox GlyphBounds = FBox(ForceInit);
 	TWeakObjectPtr<APlayerController> PresentationPlayer;
 	float PresentationElapsed = 0.f;

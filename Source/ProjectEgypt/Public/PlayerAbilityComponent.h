@@ -81,8 +81,12 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Heal")
 	float HealAmount = 30.f;
+	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Heal", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float HealWalkSpeedMultiplier = 0.5f;
 	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Heal")
 	TObjectPtr<UNiagaraSystem> HealEffect;
+	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Heal")
+	TSubclassOf<AGlyphDrawActor> HealGlyphClass;
 	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Execute")
 	TSubclassOf<AGlyphDrawActor> ExecuteGlyphClass;
 	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Execute", meta = (ClampMin = "0.01", ClampMax = "1"))
@@ -91,6 +95,8 @@ protected:
 	float ExecuteSlowInTime = 0.25f;
 	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Execute", meta = (ClampMin = "0.01", Units = "s"))
 	float ExecuteSlowOutTime = 0.45f;
+	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Fireball")
+	TSubclassOf<AGlyphDrawActor> FireballGlyphClass;
 	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Fireball")
 	TSubclassOf<APlayerFireballProjectile> FireballProjectileClass;
 	UPROPERTY(EditDefaultsOnly, Category = "Abilities|Fireball", meta = (ClampMin = "0"))
@@ -115,6 +121,10 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<AGlyphDrawActor> ExecuteGlyph;
+	UPROPERTY(Transient)
+	TObjectPtr<AGlyphDrawActor> HealGlyph;
+	UPROPERTY(Transient)
+	TObjectPtr<AGlyphDrawActor> FireballGlyph;
 	UPROPERTY(Transient)
 	TObjectPtr<UNiagaraComponent> ActiveHealEffect;
 
@@ -142,8 +152,12 @@ private:
 
 	void StopCastAnimation();
 	void StartExecuteGlyph(float CastDuration);
+	AGlyphDrawActor* SpawnCastGlyph(TSubclassOf<AGlyphDrawActor> GlyphClass, float CastDuration);
 	void StartHealEffect();
 	void StopHealEffect(bool bImmediate = false);
+	void RestoreHealMovementSpeed();
+	float WalkSpeedBeforeHeal = 0.f;
+	bool bHealMovementSlowed = false;
 	void StartExecuteSlowdown();
 	void EndExecuteSlowdown();
 	void UpdateExecuteSlowdown(float RealDelta);

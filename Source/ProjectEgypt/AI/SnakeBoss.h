@@ -14,6 +14,7 @@ class UNiagaraComponent;
 class ULocalPlayer;
 class SWidget;
 class UCapsuleComponent;
+class AGlyphDrawActor;
 
 UENUM(BlueprintType)
 enum class ESnakeBossAction : uint8
@@ -96,6 +97,8 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Spit") TObjectPtr<UNiagaraSystem> SpitTrailEffect;
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Spit") TObjectPtr<UNiagaraSystem> SpitPuddleEffect;
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Spit") FVector SpitHeadScale = FVector(1.5f, 1.f, 1.f);
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Spit|Rune") TSubclassOf<AGlyphDrawActor> PoisonGlyphClass;
+	UPROPERTY(EditDefaultsOnly, Category = "Boss|Spit|Rune", meta = (ClampMin = "0.1")) float PoisonGlyphScale = 1.5f;
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Phases", meta = (ClampMin = "1", ClampMax = "3")) int32 PhaseCount = 2;
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Phases", meta = (ClampMin = "0.1")) float PhaseTransitionDuration = 1.5f;
 	UPROPERTY(EditDefaultsOnly, Category = "Boss|Phases", meta = (ClampMin = "0", Units = "s")) float PhaseEmptyHoldTime = 0.15f;
@@ -122,6 +125,9 @@ private:
 	void ResolveBite(ASetCharacter* Target);
 	void ReleaseSpit(ASetCharacter* Target);
 	void UpdateSpitCharge(bool bActive, float Scale = 1.f);
+	void StartPoisonGlyph(float Duration);
+	void UpdatePoisonGlyph();
+	UPROPERTY(Transient) TObjectPtr<AGlyphDrawActor> ActivePoisonGlyph;
 	void ClearSpit();
 	void CreateBossHUD(ASetCharacter* Player);
 	void RemoveBossHUD();

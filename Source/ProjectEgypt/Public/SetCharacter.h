@@ -18,12 +18,16 @@ class UJumpAnimationComponent;
 struct FInputActionValue;
 struct FKey;
 enum class EPlayerAbilityType : uint8;
+enum class ESlateVisibility : uint8;
 
 class UResourceComponent;
 class UHealthComponent;
 class UPlayerNoiseComponent;
 class UPlayerAbilityComponent;
 class UPlayerManaComponent;
+class AGlyphDrawActor;
+class UUserWidget;
+class UMaterialInterface;
 
 UCLASS()
 class PROJECTEGYPT_API ASetCharacter : public ACharacter
@@ -100,6 +104,12 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Death")
 	TObjectPtr<UAnimSequence> DeathAnimation;
+	UPROPERTY(EditDefaultsOnly, Category = "Death|Presentation")
+	TSubclassOf<AGlyphDrawActor> DeathGlyphClass;
+	UPROPERTY(EditDefaultsOnly, Category = "Death|Presentation")
+	TObjectPtr<UMaterialInterface> DeathBackdropMaterial;
+	UPROPERTY(EditDefaultsOnly, Category = "Death|Presentation", meta = (ClampMin = "0.01", Units = "s"))
+	float DeathScreenFadeTime = 2.5f;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "AI")
 	TObjectPtr<UPlayerNoiseComponent> NoiseComponent;
@@ -322,6 +332,10 @@ private:
 
 	void RefreshGuardMovementSpeed();
 	void TestDeath(FKey Key, FInputActionValue Value);
+	void StartDeathPresentation();
+	void StopDeathPresentation();
+	UPROPERTY(Transient) TObjectPtr<AGlyphDrawActor> DeathGlyph;
+	TMap<TWeakObjectPtr<UUserWidget>, ESlateVisibility> HiddenDeathWidgets;
 	void TestIncomingAttack(FKey Key, FInputActionValue Value);
 	void DeliverTestAttack();
 	void Move(const FInputActionValue& Value);

@@ -107,13 +107,14 @@ void AGlyphDrawActor::StartDrawing(float Duration)
 {
 	GetWorldTimerManager().ClearTimer(DrawDelayTimer);
 	BuildStrokeMeshes();
-	if (bCameraPresentation && StrokeMaterial)
+	if (StrokeMaterial)
 	{
 		StrokeInstance = UMaterialInstanceDynamic::Create(StrokeMaterial, this);
 		StrokeInstance->SetScalarParameterValue(TEXT("GlyphOpacity"), 1.f);
 		for (int32 Index = 0; Index < StrokeMesh->GetNumSections(); ++Index) StrokeMesh->SetMaterial(Index, StrokeInstance);
 	}
 	DrawElapsed = 0.f;
+	bWorldFading = false;
 	ActiveDrawDuration = Duration < 0.f ? TotalDrawTime : Duration;
 	UpdateDrawing(ActiveDrawDuration > 0.f ? 0.f : 1.f);
 	bIsDrawing = ActiveDrawDuration > 0.f && TotalLength > UE_KINDA_SMALL_NUMBER;
@@ -131,8 +132,24 @@ void AGlyphDrawActor::Tick(float DeltaSeconds)
 		UpdateDrawing(ActiveDrawDuration > 0.f ? DrawElapsed / ActiveDrawDuration : 1.f);
 		if (DrawElapsed >= ActiveDrawDuration) bIsDrawing = false;
 	}
-	if (bCameraPresentation) UpdateCameraPresentation(DeltaSeconds);
+	if (bWorldFading)
+	{
+		WorldFadeElapsed += DeltaSeconds;
+		const float Alpha = FMath::Clamp(WorldFadeElapsed / FMath::Max(0.01f, FadeOutTime), 0.f, 1.f);
+		if (StrokeInstance) StrokeInstance->SetScalarParameterValue(TEXT("GlyphOpacity"), 1.f - FMath::SmoothStep(0.f, 1.f, Alpha));
+		if (Alpha >= 1.f) Destroy();
+	}
+	else if (bCameraPresentation) UpdateCameraPresentation(DeltaSeconds);
 	else if (!bIsDrawing) SetActorTickEnabled(false);
+}
+
+void AGlyphDrawActor::FadeOut()
+{
+	if (bWorldFading) return;
+	bIsDrawing = false;
+	bWorldFading = true;
+	WorldFadeElapsed = 0.f;
+	SetActorTickEnabled(true);
 }
 
 void AGlyphDrawActor::SetDrawProgress(float Progress)
@@ -176,6 +193,28 @@ void AGlyphDrawActor::EndCameraPresentation(bool bCompleted)
 	SetActorTickEnabled(true);
 }
 
+void AGlyphDrawActor::BeginDeathPresentation(APlayerController* Player, UMaterialInterface* BackdropMaterial, float FadeDuration)
+{
+	BeginCameraPresentation(Player);
+	bDeathPresentation = true;
+	DeathFadeDuration = FMath::Max(0.01f, FadeDuration);
+	StrokeMesh->SetTranslucentSortPriority(10001);
+	if (BackdropMaterial)
+	{
+		DeathBackdrop = NewObject<UProceduralMeshComponent>(this, TEXT("DeathBackdrop"));
+		DeathBackdrop->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		DeathBackdrop->SetCastShadow(false);
+		DeathBackdrop->SetCanEverAffectNavigation(false);
+		DeathBackdrop->SetOnlyOwnerSee(true);
+		DeathBackdrop->SetTranslucentSortPriority(10000);
+		DeathBackdrop->RegisterComponent();
+		DeathBackdropInstance = UMaterialInstanceDynamic::Create(BackdropMaterial, this);
+		DeathBackdropInstance->SetScalarParameterValue(TEXT("BackdropOpacity"), 0.f);
+		DeathBackdrop->SetMaterial(0, DeathBackdropInstance);
+	}
+	StartDrawing();
+}
+
 void AGlyphDrawActor::UpdateCameraPresentation(float DeltaSeconds)
 {
 	APlayerController* Player = PresentationPlayer.Get();
@@ -190,7 +229,7 @@ void AGlyphDrawActor::UpdateCameraPresentation(float DeltaSeconds)
 	const float Alpha = FMath::Clamp(PresentationElapsed / FMath::Max(0.01f, Duration), 0.f, 1.f);
 	const float Ease = Alpha * Alpha * (3.f - 2.f * Alpha);
 	PresentationWeight = bPresentationReturning ? FMath::Lerp(PresentationStartWeight, 0.f, Ease) : Ease;
-	if (PresentationWeight > UE_KINDA_SMALL_NUMBER && SceneDimAmount > 0.f)
+	if (!bDeathPresentation && PresentationWeight > UE_KINDA_SMALL_NUMBER && SceneDimAmount > 0.f)
 	{
 		// this blend lasts one frame; the camera clears it before its next update
 		FPostProcessSettings Dim;
@@ -228,6 +267,21 @@ void AGlyphDrawActor::UpdateCameraPresentation(float DeltaSeconds)
 	const float Distance = FMath::Max(40.f, Camera->GetCameraCacheView().GetFinalPerspectiveNearClipPlane() + 15.f);
 	const float HalfWidth = Distance / FMath::Max(0.01, FMath::Abs(Projection.ProjectionMatrix.M[0][0]));
 	const float HalfHeight = Distance / FMath::Max(0.01, FMath::Abs(Projection.ProjectionMatrix.M[1][1]));
+	if (bDeathPresentation && DeathBackdrop && DeathBackdropInstance)
+	{
+		// the black layer sits behind the glyph and leaves menus above the scene
+		const float W = HalfWidth * 1.2f;
+		const float H = HalfHeight * 1.2f;
+		const TArray<FVector> Vertices = { FVector(0,-W,-H), FVector(0,W,-H), FVector(0,W,H), FVector(0,-W,H) };
+		if (DeathBackdrop->GetNumSections() == 0)
+		{
+			DeathBackdrop->CreateMeshSection_LinearColor(0, Vertices, {0,2,1,0,3,2}, {}, {}, {}, {}, false);
+		}
+		else DeathBackdrop->UpdateMeshSection_LinearColor(0, Vertices, {}, {}, {}, {});
+		DeathBackdrop->SetWorldTransform(FTransform(View, ViewLocation + Forward * (Distance + 2.f)));
+		DeathBackdropInstance->SetScalarParameterValue(TEXT("BackdropOpacity"),
+			FMath::SmoothStep(0.f, 1.f, FMath::Clamp(PresentationElapsed / DeathFadeDuration, 0.f, 1.f)));
+	}
 	const FVector Size = GlyphBounds.GetSize();
 	const float Scale = FMath::Min(2.f * HalfHeight * FMath::Clamp(ScreenHeight, 0.1f, 0.85f) / FMath::Max(1.f, float(Size.Z)),
 		2.f * HalfWidth * 0.76f / FMath::Max(1.f, float(Size.Y)));
