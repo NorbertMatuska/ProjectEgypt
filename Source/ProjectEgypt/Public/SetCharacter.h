@@ -62,9 +62,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Hit Reaction")
 	bool IsHitReacting() const { return bIsHitReacting; }
 
-	// causes combat layer of music to play for some time
-	UFUNCTION(BlueprintCallable)
-	void Threaten();
+	// refreshes combat, which makes combat music play longer and makes game unable to autosave
+	UFUNCTION(BlueprintCallable, Category = "Combat")
+	void RefreshCombat();
 
 	AActor* GetLockOnTarget() const;
 
