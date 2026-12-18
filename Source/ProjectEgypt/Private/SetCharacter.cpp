@@ -5,6 +5,7 @@
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -29,6 +30,7 @@
 #include "UObject/ConstructorHelpers.h"
 #include "ResourceComponent.h"
 #include "HealthComponent.h"
+#include "PoisonDamageType.h"
 #include "AI/PlayerNoiseComponent.h"
 #include "PlayerAbilityComponent.h"
 #include "PlayerManaComponent.h"
@@ -127,6 +129,13 @@ void ASetCharacter::OnConstruction(const FTransform& Transform)
 	Staff->AttachToComponent(GetMesh(), FAttachmentTransformRules::KeepRelativeTransform, StaffAttachmentBone);
 }
 
+void ASetCharacter::EndPlay(const EEndPlayReason::Type Reason)
+{
+	StopPoisonFlash();
+	ResetExecuteCamera();
+	Super::EndPlay(Reason);
+}
+
 void ASetCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
@@ -134,10 +143,14 @@ void ASetCharacter::Tick(float DeltaTime)
 	UpdateLockOnCameraFraming(DeltaTime);
 	UpdateLockOnLocomotion(DeltaTime);
 	UpdateCombatMusic(DeltaTime);
+	UpdateExecuteCamera(DeltaTime);
 }
 
 void ASetCharacter::UnPossessed()
 {
+	StopPoisonFlash();
+	ResetExecuteCamera();
+	DodgeInvulnerableUntil = 0.0;
 	EndHitReaction();
 	GetWorldTimerManager().ClearTimer(TestAttackTimerHandle);
 	StaffCombat->StopGuard();
@@ -150,6 +163,32 @@ void ASetCharacter::UnPossessed()
 	Super::UnPossessed();
 }
 
+void ASetCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
+{
+	Super::CalcCamera(DeltaTime, OutResult);
+	if (!bExecuteCameraActive || ExecuteCameraWeight <= UE_KINDA_SMALL_NUMBER) return;
+	const FVector ToFocus = ExecuteCameraFocusPoint - OutResult.Location;
+	if (ToFocus.IsNearlyZero()) return;
+	// centre the execute zoom on its target
+	OutResult.Rotation = FQuat::Slerp(OutResult.Rotation.Quaternion(), ToFocus.Rotation().Quaternion(), ExecuteCameraWeight).Rotator();
+}
+
+FText ASetCharacter::GetAbilityKeyText(EPlayerAbilityType Type) const
+{
+	const UInputAction* Action = Type == EPlayerAbilityType::Fireball ? FireballAction : Type == EPlayerAbilityType::Execute ? ExecuteAction : HealAction;
+	const APlayerController* PC = Cast<APlayerController>(GetController());
+	const ULocalPlayer* LocalPlayer = PC ? PC->GetLocalPlayer() : nullptr;
+	const UEnhancedInputLocalPlayerSubsystem* Input = LocalPlayer ? LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
+	if (Action && Input)
+	{
+		for (const FKey& Key : Input->QueryKeysMappedToAction(Action))
+		{
+			if (!Key.IsGamepadKey()) return Key.GetDisplayName();
+		}
+	}
+	return FText::FromString(TEXT("—"));
+}
+
 bool ASetCharacter::CanStartStaffAttack() const
 {
 	return !bIsDead && !bIsHitReacting && Controller && !bIsDodging && !StaffCombat->IsGuarding() && GetCharacterMovement()->IsMovingOnGround() && !PlayerAbilityComponent->IsCasting();
@@ -157,7 +196,9 @@ bool ASetCharacter::CanStartStaffAttack() const
 
 float ASetCharacter::TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
-	if (bIsDead || !CanBeDamaged() || !FMath::IsFinite(DamageAmount) || DamageAmount <= 0.f || PlayerAbilityComponent->IsInvulnerable())
+	// keep dodge protection consistent for bites, projectiles and area damage
+	const bool bDodgeProtected = bIsDodging || (GetWorld() && GetWorld()->GetTimeSeconds() < DodgeInvulnerableUntil);
+	if (bIsDead || bDodgeProtected || !CanBeDamaged() || !FMath::IsFinite(DamageAmount) || DamageAmount <= 0.f || PlayerAbilityComponent->IsInvulnerable())
 	{
 		return 0.f;
 	}
@@ -179,6 +220,12 @@ float ASetCharacter::TakeDamage(float DamageAmount, const FDamageEvent& DamageEv
 	const float AppliedDamage = Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
 	if (HealthComponent->GetResourceValue() < HealthBeforeHit)
 	{
+		if (DamageEvent.DamageTypeClass && DamageEvent.DamageTypeClass->IsChildOf(UPoisonDamageType::StaticClass()))
+		{
+			// poison gives feedback without locking movement in a hit reaction
+			StartPoisonFlash();
+			return AppliedDamage;
+		}
 		FVector AttackDirection = -GetActorForwardVector();
 		if (DamageEvent.IsOfType(FPointDamageEvent::ClassID))
 		{
@@ -195,6 +242,90 @@ float ASetCharacter::TakeDamage(float DamageAmount, const FDamageEvent& DamageEv
 		}
 	}
 	return AppliedDamage;
+}
+
+void ASetCharacter::BeginExecuteCamera()
+{
+	if (!FollowCamera) return;
+	if (!bExecuteCameraActive) ExecuteCameraBaseFOV = FollowCamera->FieldOfView;
+	bExecuteCameraActive = true;
+	ExecuteCameraTarget = GetLockOnTarget();
+	ExecuteCameraFocusPoint = ExecuteCameraTarget.IsValid() ? GetLockOnTargetPoint(ExecuteCameraTarget.Get()) : GetActorLocation();
+	bExecuteCameraReturning = false;
+	ExecuteCameraStartWeight = ExecuteCameraWeight;
+	ExecuteCameraElapsed = 0.f;
+}
+
+void ASetCharacter::EndExecuteCamera()
+{
+	if (!bExecuteCameraActive || bExecuteCameraReturning) return;
+	bExecuteCameraReturning = true;
+	ExecuteCameraStartWeight = ExecuteCameraWeight;
+	ExecuteCameraElapsed = 0.f;
+	if (ExecuteCameraWeight <= UE_KINDA_SMALL_NUMBER) ResetExecuteCamera();
+}
+
+void ASetCharacter::UpdateExecuteCamera(float DeltaSeconds)
+{
+	if (!bExecuteCameraActive || !FollowCamera) return;
+	if (ExecuteCameraTarget.IsValid())
+	{
+		ExecuteCameraFocusPoint = FMath::VInterpTo(ExecuteCameraFocusPoint, GetLockOnTargetPoint(ExecuteCameraTarget.Get()), DeltaSeconds, 10.f);
+	}
+	ExecuteCameraElapsed += FMath::Max(0.f, DeltaSeconds);
+	const float Duration = bExecuteCameraReturning ? ExecuteCameraBlendOutTime : ExecuteCameraBlendInTime;
+	const float Alpha = FMath::Clamp(ExecuteCameraElapsed / FMath::Max(0.01f, Duration), 0.f, 1.f);
+	const float Ease = Alpha * Alpha * (3.f - 2.f * Alpha);
+	ExecuteCameraWeight = FMath::Lerp(ExecuteCameraStartWeight, bExecuteCameraReturning ? 0.f : 1.f, Ease);
+	// change fov without moving the spring arm
+	FollowCamera->SetFieldOfView(FMath::Max(20.f, ExecuteCameraBaseFOV - FMath::Clamp(ExecuteCameraZoomAmount, 0.f, 60.f) * ExecuteCameraWeight));
+	if (bExecuteCameraReturning && Alpha >= 1.f) ResetExecuteCamera();
+}
+
+void ASetCharacter::ResetExecuteCamera()
+{
+	if (bExecuteCameraActive && FollowCamera) FollowCamera->SetFieldOfView(ExecuteCameraBaseFOV);
+	bExecuteCameraActive = false;
+	ExecuteCameraTarget.Reset();
+	bExecuteCameraReturning = false;
+	ExecuteCameraWeight = 0.f;
+	ExecuteCameraElapsed = 0.f;
+}
+
+void ASetCharacter::StartPoisonFlash()
+{
+	APlayerController* PC = Cast<APlayerController>(GetController());
+	APlayerCameraManager* Camera = PC ? PC->PlayerCameraManager : nullptr;
+	if (!Camera) return;
+	if (PoisonFlashCamera.IsValid() && PoisonFlashCamera.Get() != Camera) StopPoisonFlash();
+	// leave fades from scene transitions alone
+	if (Camera->bEnableFading && !Camera->FadeColor.Equals(PoisonFlashColor)) return;
+	const float From = bPoisonFlashActive ? FMath::Clamp(Camera->FadeAmount, 0.f, 0.35f) : 0.f;
+	bPoisonFlashActive = true;
+	PoisonFlashCamera = Camera;
+	Camera->StartCameraFade(From, FMath::Clamp(PoisonFlashStrength, 0.f, 0.35f), FMath::Max(0.01f, PoisonFlashFadeIn), PoisonFlashColor, false, true);
+	GetWorldTimerManager().SetTimer(PoisonFlashTimer, this, &ASetCharacter::FadePoisonFlashOut, FMath::Max(0.01f, PoisonFlashFadeIn), false);
+}
+
+void ASetCharacter::FadePoisonFlashOut()
+{
+	APlayerCameraManager* Camera = PoisonFlashCamera.Get();
+	if (!Camera || !Camera->FadeColor.Equals(PoisonFlashColor))
+	{
+		bPoisonFlashActive = false;
+		return;
+	}
+	// reach the peak even if a slow frame skips the short fade in
+	Camera->StartCameraFade(FMath::Clamp(PoisonFlashStrength, 0.f, 0.35f), 0.f, FMath::Max(0.01f, PoisonFlashFadeOut), PoisonFlashColor, false, false);
+}
+
+void ASetCharacter::StopPoisonFlash()
+{
+	GetWorldTimerManager().ClearTimer(PoisonFlashTimer);
+	APlayerCameraManager* Camera = PoisonFlashCamera.Get();
+	if (bPoisonFlashActive && Camera && Camera->FadeColor.Equals(PoisonFlashColor)) Camera->StopCameraFade();
+	bPoisonFlashActive = false;
+	PoisonFlashCamera.Reset();
 }
 
 void ASetCharacter::StartHitReaction()
@@ -426,6 +557,10 @@ void ASetCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	{
 		EnhancedInput->BindAction(ExecuteAction, ETriggerEvent::Started, this, &ASetCharacter::ExecutePressed);
 	}
+	if (FireballAction)
+	{
+		EnhancedInput->BindAction(FireballAction, ETriggerEvent::Started, this, &ASetCharacter::FireballPressed);
+	}
 
 #ifdef DEV_ONLY_KEY_BINDINGS_AVAILABLE
 	if (bEnableDeathTest)
@@ -571,6 +706,7 @@ void ASetCharacter::StartDodge()
 
 	StopJumping();
 	bIsDodging = true;
+	DodgeInvulnerableUntil = World->GetTimeSeconds() + DodgeDuration + FMath::Max(0.f, DodgeInvulnerabilityGraceTime);
 	RefreshMovementFacing();
 	NextDodgeAllowedTime = World->GetTimeSeconds() + DodgeDuration + FMath::Max(0.f, DodgeRecoveryTime);
 	World->GetTimerManager().SetTimer(DodgeTimerHandle, this, &ASetCharacter::EndDodge, DodgeDuration, false);
@@ -668,6 +804,10 @@ bool ASetCharacter::IsValidLockOnTarget(const AActor* Target) const
 
 FVector ASetCharacter::GetLockOnTargetPoint(const AActor* Target) const
 {
+	if (const USceneComponent* Point = Target->FindComponentByTag<USceneComponent>(TEXT("LockOnPoint")))
+	{
+		return Point->GetComponentLocation();
+	}
 	FVector BoundsOrigin;
 	FVector BoundsExtent;
 	Target->GetActorBounds(true, BoundsOrigin, BoundsExtent);
@@ -677,13 +817,17 @@ FVector ASetCharacter::GetLockOnTargetPoint(const AActor* Target) const
 float ASetCharacter::GetLockOnAirborneHeight() const
 {
 	const ACharacter* Target = Cast<ACharacter>(LockOnTarget.Get());
-	if (!bIsLockedOn || !Target || !Target->GetCharacterMovement()->IsFalling())
+	if (!bIsLockedOn || !Target)
 	{
 		return 0.f;
 	}
+	// a high head needs the same camera space as a jumping target
+	const USceneComponent* Focus = Target->FindComponentByTag<USceneComponent>(TEXT("LockOnPoint"));
+	const float FocusHeight = Focus ? FMath::Max(0.f, Focus->GetComponentLocation().Z - GetActorLocation().Z - 150.f) : 0.f;
+	if (!Target->GetCharacterMovement()->IsFalling()) return FocusHeight;
 	const float TargetFeet = Target->GetActorLocation().Z - Target->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
 	const float PlayerFeet = GetActorLocation().Z - GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-	return FMath::Max(0.f, TargetFeet - PlayerFeet - 35.f);
+	return FMath::Max(FocusHeight, TargetFeet - PlayerFeet - 35.f);
 }
 
 bool ASetCharacter::HasLockOnLineOfSight(const AActor* Target) const
@@ -727,7 +871,7 @@ AActor* ASetCharacter::FindLockOnTarget(int32 SwitchDirection) const
 	for (AActor* Candidate : Candidates)
 	{
 		if (!IsValidLockOnTarget(Candidate) || (SwitchDirection != 0 && Candidate == CurrentTarget) ||
-			FVector::DistSquared(GetActorLocation(), Candidate->GetActorLocation()) > FMath::Square(LockOnRange))
+			FVector::DistSquared(GetActorLocation(), GetLockOnTargetPoint(Candidate)) > FMath::Square(LockOnRange))
 		{
 			continue;
 		}
@@ -754,7 +898,7 @@ AActor* ASetCharacter::FindLockOnTarget(int32 SwitchDirection) const
 		{
 			const FVector2D ScreenOffset((ScreenPosition.X - ScreenCenter.X) / ScreenCenter.X,
 				(ScreenPosition.Y - ScreenCenter.Y) / ScreenCenter.Y);
-			const double DistanceScore = FVector::DistSquared(GetActorLocation(), Candidate->GetActorLocation()) /
+			const double DistanceScore = FVector::DistSquared(GetActorLocation(), GetLockOnTargetPoint(Candidate)) /
 				FMath::Square(FMath::Max(1.f, LockOnRange));
 			Score = ScreenOffset.SizeSquared() + 0.05 * DistanceScore;
 		}
@@ -883,7 +1027,7 @@ void ASetCharacter::UpdateLockOnCameraFraming(float DeltaTime)
 	const float ShoulderOffset = bCanStrafe ? -CameraRelativeStrafeInput * LockOnShoulderOffset : 0.f;
 	const FVector Offset = SocketOffsetBeforeLockOn + FVector(0.f, ShoulderOffset, 0.f);
 	CameraBoom->SocketOffset = FMath::VInterpTo(CameraBoom->SocketOffset, Offset, DeltaTime, 5.f);
-	// make room above the player while a locked enemy is in the air
+	// make room for elevated heads and airborne targets
 	const float AirHeight = GetLockOnAirborneHeight();
 	const float Alpha = 1.f - FMath::Exp(-FMath::Max(0.1f, LockOnAirborneCameraInterpSpeed) * FMath::Max(0.f, DeltaTime));
 	LockOnAirborneCameraBlend = FMath::Lerp(LockOnAirborneCameraBlend, FMath::Clamp(AirHeight / 120.f, 0.f, 1.f), Alpha);
@@ -913,7 +1057,7 @@ void ASetCharacter::UpdateLockOn(float DeltaTime)
 	AActor* Target = LockOnTarget.Get();
 	const float BreakDistance = FMath::Max(LockOnRange, LockOnBreakDistance);
 	if (!Controller || !IsValidLockOnTarget(Target) ||
-		FVector::DistSquared(GetActorLocation(), Target->GetActorLocation()) > FMath::Square(BreakDistance))
+		FVector::DistSquared(GetActorLocation(), GetLockOnTargetPoint(Target)) > FMath::Square(BreakDistance))
 	{
 		ClearLockOn();
 		return;
@@ -971,9 +1115,11 @@ void ASetCharacter::UpdateLockOn(float DeltaTime)
 		1.f - FMath::Exp(-CatchUpEaseSpeed * SafeDeltaTime));
 
 	// wait for both sides to settle before recentering
+	const ACharacter* TargetCharacter = Cast<ACharacter>(Target);
+	const bool bTargetAirborne = TargetCharacter && TargetCharacter->GetCharacterMovement()->IsFalling();
 	const bool bStationary = DesiredMovementDirection.IsNearlyZero() && GetVelocity().IsNearlyZero(5.f) &&
 		!bIsDodging && !bIsHitReacting && !bIsDead && !bTargetMovingAcrossView && LockOnCameraCatchUpBlend < 0.05f &&
-		GetLockOnAirborneHeight() <= 0.f && LockOnAirborneCameraBlend < 0.05f;
+		!bTargetAirborne;
 	LockOnCameraIdleTime = bStationary ? LockOnCameraIdleTime + SafeDeltaTime : 0.f;
 	const bool bRecenter = bStationary && LockOnCameraIdleTime >= FMath::Max(0.f, LockOnCameraRecenterDelay);
 	const FVector ToTarget = TargetPoint - GetActorLocation();
@@ -1036,8 +1182,11 @@ void ASetCharacter::UpdateLockOn(float DeltaTime)
 		FVector BoundsOrigin;
 		FVector BoundsExtent;
 		Target->GetActorBounds(true, BoundsOrigin, BoundsExtent);
-		const FVector MarkerLocation = TargetPoint + FVector(0.f, 0.f, BoundsExtent.Z + 20.f);
-		DrawDebugSphere(GetWorld(), MarkerLocation, 12.f, 12, FColor::Yellow, false, 0.f, 0, 1.5f);
+		const bool bHasFocusPoint = Target->FindComponentByTag<USceneComponent>(TEXT("LockOnPoint")) != nullptr;
+		const FVector MarkerLocation = bHasFocusPoint ? TargetPoint : TargetPoint + FVector(0.f, 0.f, BoundsExtent.Z + 20.f);
+		// bone markers stay visible when the focus point is inside the mesh
+		DrawDebugSphere(GetWorld(), MarkerLocation, 12.f, 12, FColor::Yellow, false, 0.f,
+			bHasFocusPoint ? SDPG_Foreground : SDPG_World, 1.5f);
 	}
 }
 
@@ -1103,4 +1252,9 @@ void ASetCharacter::HealPressed()
 void ASetCharacter::ExecutePressed()
 {
 	PlayerAbilityComponent->TryActivateAbility(EPlayerAbilityType::Execute);
+}
+
+void ASetCharacter::FireballPressed()
+{
+	PlayerAbilityComponent->TryActivateAbility(EPlayerAbilityType::Fireball);
 }

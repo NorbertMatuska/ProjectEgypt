@@ -1,0 +1,32 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/Actor.h"
+#include "PlayerFireballProjectile.generated.h"
+
+class USphereComponent;
+class UStaticMeshComponent;
+class UProjectileMovementComponent;
+class UNiagaraComponent;
+class UNiagaraSystem;
+
+UCLASS()
+class PROJECTEGYPT_API APlayerFireballProjectile : public AActor
+{
+	GENERATED_BODY()
+public:
+	APlayerFireballProjectile();
+	void Launch(const FVector& Velocity, float Damage, float GravityScale);
+protected:
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<USphereComponent> Collision;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UStaticMeshComponent> Visual;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UProjectileMovementComponent> Movement;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UNiagaraComponent> FlightEffect;
+	UPROPERTY(EditDefaultsOnly, Category = "Effects") TObjectPtr<UNiagaraSystem> ImpactEffect;
+private:
+	UFUNCTION() void HandleHit(UPrimitiveComponent* HitComponent, AActor* OtherActor, UPrimitiveComponent* OtherComponent, FVector NormalImpulse, const FHitResult& Hit);
+	UFUNCTION() void HandleOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComponent, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& Hit);
+	void Impact(AActor* OtherActor, const FVector& Location);
+	float ImpactDamage = 0.f;
+	bool bImpacted = false;
+};
