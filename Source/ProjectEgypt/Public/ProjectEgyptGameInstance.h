@@ -19,11 +19,8 @@ public:
 	void StorePlayerState(const FPlayerPersistentState& State);
 	bool ConsumePlayerState(FPlayerPersistentState& Out);
 
-	UFUNCTION(BlueprintCallable, Category = "Save")
-	void SaveBeforeLeaving();
 	void Autosave();
-	void SavePlayer(ASetCharacter* Player, bool bAsync=true);
-	
+	void SavePlayer(ASetCharacter* Player);
 
 	UProjectEgyptSaveGame* GetLastSave() const;	
 
@@ -35,9 +32,6 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Save")
 	void NewGame();
-
-	UFUNCTION(BlueprintCallable, Category = "Save")
-	void RespawnGame();
 
 protected:
 	virtual void Init() override;

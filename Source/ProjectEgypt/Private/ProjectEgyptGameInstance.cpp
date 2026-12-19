@@ -50,13 +50,7 @@ void UProjectEgyptGameInstance::Autosave()
 	SavePlayer(Player);
 }
 
-void UProjectEgyptGameInstance::SaveBeforeLeaving() {
-	ASetCharacter* Player = Cast<ASetCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0));
-	SavePlayer(Player, false);
-}
-
-
-void UProjectEgyptGameInstance::SavePlayer(ASetCharacter* Player, bool bAsync)
+void UProjectEgyptGameInstance::SavePlayer(ASetCharacter* Player)
 {
 	if (!Player || Player->IsDead() || Player->IsInCombat()) return;
 	FPlayerPersistentState State = Player->CapturePersistentState();
@@ -65,15 +59,8 @@ void UProjectEgyptGameInstance::SavePlayer(ASetCharacter* Player, bool bAsync)
 	if (!Save) return;
 	Save->PlayerState = State;
 	LastSave = Save;
-	if (bAsync) 
-	{
-		UGameplayStatics::AsyncSaveGameToSlot(Save, AutosaveSlotName, 0);
-		UE_LOG(LogProjectEgyptAI, Log, TEXT("Autosave"));
-	}
-	else
-	{
-		UGameplayStatics::SaveGameToSlot(Save, AutosaveSlotName, 0);
-	}
+	UGameplayStatics::AsyncSaveGameToSlot(Save, AutosaveSlotName, 0);
+	UE_LOG(LogProjectEgyptAI, Log, TEXT("Autosave"));
 }
 
 UProjectEgyptSaveGame* UProjectEgyptGameInstance::GetLastSave() const
@@ -99,13 +86,4 @@ void UProjectEgyptGameInstance::NewGame()
 	UGameplayStatics::DeleteGameInSlot(AutosaveSlotName, 0);
 	LastSave = nullptr;
 	UGameplayStatics::OpenLevelBySoftObjectPtr(this, TSoftObjectPtr<UWorld>(NewGameLevel));
-}
-
-void UProjectEgyptGameInstance::RespawnGame()
-{
-	if (!HasSave() || LastSave->PlayerState.Level.IsNull()) return;
-	FPlayerPersistentState State = LastSave->PlayerState;
-	State.bResetVitals = true;
-	StorePlayerState(State);
-	UGameplayStatics::OpenLevelBySoftObjectPtr(this, TSoftObjectPtr<UWorld>(LastSave->PlayerState.Level));
 }
