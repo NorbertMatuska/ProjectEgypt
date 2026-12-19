@@ -12,28 +12,36 @@
 #include "PlayerFireballProjectile.h"
 #include "GlyphDrawActor.h"
 #include "NiagaraComponent.h"
+#include "NiagaraSystem.h"
 #include "NiagaraFunctionLibrary.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
-#include "Engine/GameViewportClient.h"
-#include "Engine/LocalPlayer.h"
+#include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "HAL/IConsoleManager.h"
-#include "Styling/CoreStyle.h"
-#include "Widgets/Layout/SBorder.h"
-#include "Widgets/Layout/SBox.h"
-#include "Widgets/SBoxPanel.h"
-#include "Widgets/SOverlay.h"
-#include "Widgets/Text/STextBlock.h"
 #include "PlayerPersistentState.h"
+#include "ProjectEgyptGameInstance.h"
+#include "ProjectEgyptSaveGame.h"
+#include "AbilityRemnant.h"
+#include "AI/SkyLaserAttack.h"
+#include "Camera/CameraShakeBase.h"
+#include "Materials/MaterialInterface.h"
 
 namespace
 {
 	// session-only toggle for trying spells without spending mana
 	TAutoConsoleVariable<int32> CVarFreeSpells(TEXT("egypt.FreeSpells"), 0,
 		TEXT("Ignore spell mana costs while testing. 0 = normal costs, 1 = free spells."), ECVF_Cheat);
+	FAutoConsoleCommandWithWorld ResetAbsorbedAbilitiesCommand(TEXT("egypt.ResetAbsorbedAbilities"),
+		TEXT("Clear saved absorbed spells, equip Fireball, and restore available corpse pickups."),
+		FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+		{
+			ASetCharacter* Player = World ? Cast<ASetCharacter>(UGameplayStatics::GetPlayerCharacter(World, 0)) : nullptr;
+			if (IsValid(Player) && !Player->IsDead() && Player->GetAbilityComponent()) Player->GetAbilityComponent()->ResetAbsorbedAbilities();
+			else UE_LOG(LogTemp, Display, TEXT("Start Play with a living player to reset absorbed abilities."));
+		}), ECVF_Cheat);
 }
 
 // Sets default values for this component's properties
@@ -52,6 +60,70 @@ UPlayerAbilityComponent::UPlayerAbilityComponent()
 	Fireball.bIsInterruptible = true;
 	Abilities.Add(EPlayerAbilityType::Fireball, Fireball);
 	StartingAbilities.Add(EPlayerAbilityType::Fireball);
+	EnsureAbilityDefinitions();
+	SkyLaserSettings.AbilityName = TEXT("Sky Laser");
+	SkyLaserSettings.AbilityType = EEnemyAbilityType::SkyLaser;
+	SkyLaserSettings.Damage = 50.f;
+	SkyLaserSettings.ImpactRadius = 130.f;
+	SkyLaserSettings.LaserDuration = 0.5f;
+	PoisonSettings.Damage = 20.f;
+	PoisonSettings.Speed = 1400.f;
+	PoisonSettings.Duration = 6.f;
+	PoisonSettings.TickInterval = 0.6f;
+	static ConstructorHelpers::FObjectFinder<UNiagaraSystem> SkyEffect(TEXT("/Game/efekty/NS_SkyLaser/NS_SkyLaser"));
+	SkyLaserSettings.LaserEffect = SkyEffect.Object;
+	static ConstructorHelpers::FObjectFinder<UNiagaraSystem> LeapEffect(TEXT("/Game/efekty/NS_sparks/NS_sparks"));
+	LeapImpactEffect = LeapEffect.Object;
+	static ConstructorHelpers::FObjectFinder<UNiagaraSystem> LandingDust(TEXT("/Game/efekty/Prach/NS_LeapLandingDust"));
+	LeapLandingDustEffect = LandingDust.Object;
+	static ConstructorHelpers::FClassFinder<UCameraShakeBase> ImpactShake(TEXT("/Game/Player/Abilities/BP_FireballImpactShake"));
+	LeapImpactShake = ImpactShake.Class;
+	static ConstructorHelpers::FObjectFinder<UNiagaraSystem> PoisonHead(TEXT("/Game/efekty/NS_Poison/NS_PoisonSpit_Core"));
+	static ConstructorHelpers::FObjectFinder<UNiagaraSystem> PoisonTrail(TEXT("/Game/efekty/NS_Poison/NS_PoisonSpit_Trail"));
+	static ConstructorHelpers::FObjectFinder<UNiagaraSystem> PoisonImpact(TEXT("/Game/efekty/NS_Poison/NS_PoisonSpit_Impact"));
+	static ConstructorHelpers::FObjectFinder<UNiagaraSystem> PoisonPuddle(TEXT("/Game/efekty/NS_Poison/NS_PoisonPuddle"));
+	PoisonHeadEffect = PoisonHead.Object;
+	PoisonTrailEffect = PoisonTrail.Object;
+	PoisonImpactEffect = PoisonImpact.Object;
+	PoisonPuddleEffect = PoisonPuddle.Object;
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Goo(TEXT("/Game/efekty/NS_Poison/M_PoisonGoo"));
+	PoisonMaterial = Goo.Object;
+	static ConstructorHelpers::FClassFinder<AGlyphDrawActor> PoisonRune(TEXT("/Game/efekty/NS_Glyphs/BP_PlayerPoisonGlyph"));
+	PoisonGlyphClass = PoisonRune.Class;
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> IconMaterial(TEXT("/Game/UI/Abilities/M_AbilityIcon"));
+	AbilityIconMaterial = IconMaterial.Object;
+	const struct { EPlayerAbilityType Type; const TCHAR* Path; } Icons[] = {
+		{ EPlayerAbilityType::Heal, TEXT("/Game/UI/Abilities/T_Ability_Heal") },
+		{ EPlayerAbilityType::Execute, TEXT("/Game/UI/Abilities/T_Ability_Execute") },
+		{ EPlayerAbilityType::Fireball, TEXT("/Game/UI/Abilities/T_Ability_Fireball") },
+		{ EPlayerAbilityType::JumpSlam, TEXT("/Game/UI/Abilities/T_Ability_Leap") },
+		{ EPlayerAbilityType::SkyLaser, TEXT("/Game/UI/Abilities/T_Ability_SkyLaser") },
+		{ EPlayerAbilityType::PoisonSpit, TEXT("/Game/UI/Abilities/T_Ability_PoisonSpit") }
+	};
+	for (const auto& Entry : Icons)
+	{
+		ConstructorHelpers::FObjectFinder<UTexture2D> Icon(Entry.Path);
+		if (Icon.Succeeded()) AbilityIcons.Add(Entry.Type, Icon.Object);
+	}
+}
+
+void UPlayerAbilityComponent::EnsureAbilityDefinitions()
+{
+	const auto Add = [this](EPlayerAbilityType Type, float Cost, float Duration, float Cooldown, float Range)
+	{
+		if (Abilities.Contains(Type)) return;
+		FPlayerAbility Ability;
+		Ability.ManaCost = Cost;
+		Ability.CastDuration = Duration;
+		Ability.Cooldown = Cooldown;
+		Ability.MaxRange = Range;
+		Ability.bIsInterruptible = true;
+		Abilities.Add(Type, Ability);
+	};
+	Add(EPlayerAbilityType::JumpSlam, 0.f, 1.4f, 3.f, 1200.f);
+	Add(EPlayerAbilityType::SkyLaser, 40.f, 0.9f, 4.f, 1600.f);
+	Add(EPlayerAbilityType::PoisonSpit, 25.f, 0.6f, 3.f, 0.f);
+	Add(EPlayerAbilityType::Absorb, 0.f, 1.4f, 0.f, 0.f);
 }
 
 
@@ -69,12 +141,39 @@ void UPlayerAbilityComponent::BeginPlay()
 	PlayerCharacter->GetMesh()->AddTickPrerequisiteComponent(this);
 
 	UnlockedAbilities.Append(StartingAbilities);
+	UnlockedAbilities.Add(EPlayerAbilityType::Fireball);
+	EnsureAbilityDefinitions();
+	if (const FPlayerAbility* Heal = Abilities.Find(EPlayerAbilityType::Heal)) Abilities[EPlayerAbilityType::Absorb].CastAnimation = Heal->CastAnimation;
+	if (const FPlayerAbility* Fire = Abilities.Find(EPlayerAbilityType::Fireball))
+	{
+		if (!Abilities[EPlayerAbilityType::SkyLaser].CastAnimation) Abilities[EPlayerAbilityType::SkyLaser].CastAnimation = Fire->CastAnimation;
+		if (!Abilities[EPlayerAbilityType::PoisonSpit].CastAnimation) Abilities[EPlayerAbilityType::PoisonSpit].CastAnimation = Fire->CastAnimation;
+	}
+	if (const UProjectEgyptGameInstance* Game = GetWorld()->GetGameInstance<UProjectEgyptGameInstance>())
+	{
+		if (const UProjectEgyptSaveGame* Save = Game->GetLastSave())
+		{
+			UnlockedAbilities.Append(Save->PlayerState.UnlockedAbilities);
+			SelectedOffensiveAbility = Save->PlayerState.SelectedOffensiveAbility;
+		}
+	}
+	if (!IsOffensiveAbility(SelectedOffensiveAbility) || !IsAbilityUnlocked(SelectedOffensiveAbility)) SelectedOffensiveAbility = EPlayerAbilityType::Fireball;
 
 }
 
 void UPlayerAbilityComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	if (bLeapActive) TickLeap(DeltaTime);
+	if (IsValid(PlayerCharacter) && !PlayerCharacter->IsDead())
+	{
+		NearbyRemnant = FindNearbyRemnant();
+		if (IsAbsorbing() && !CanReachRemnant(Cast<AAbilityRemnant>(AbilityTarget.Get()))) CancelCurrentAbility();
+	}
+	for (auto It = PoisonExposure.CreateIterator(); It; ++It)
+	{
+		if (!It.Key().IsValid() || It.Key()->IsDead() || GetWorld()->GetTimeSeconds() - It.Value().LastContactTime > 3.f) It.RemoveCurrent();
+	}
 	if (bExecuteSlowdown)
 	{
 		const float RealDelta = GetWorld()->GetTime().GetDeltaRealTimeSeconds();
@@ -93,15 +192,19 @@ void UPlayerAbilityComponent::TickComponent(float DeltaTime, ELevelTick TickType
 void UPlayerAbilityComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
 	RemoveAbilityHUD();
+	CancelCurrentAbility();
 	ResetExecuteSlowdown();
-	RestoreHealMovementSpeed();
+	RestoreCastMovementSpeed();
 	StopHealEffect(true);
+	StopAbsorptionEffect(true);
 	if (IsValid(ExecuteGlyph)) ExecuteGlyph->Destroy();
 	ExecuteGlyph = nullptr;
 	if (IsValid(HealGlyph)) HealGlyph->Destroy();
 	HealGlyph = nullptr;
 	if (IsValid(FireballGlyph)) FireballGlyph->Destroy();
 	FireballGlyph = nullptr;
+	if (IsValid(PoisonGlyph)) PoisonGlyph->Destroy();
+	PoisonGlyph = nullptr;
 	GetWorld()->GetTimerManager().ClearTimer(CastTimerHandle);
 	Super::EndPlay(Reason);
 }
@@ -117,71 +220,15 @@ float UPlayerAbilityComponent::GetCastProgress(EPlayerAbilityType Type) const
 	const FPlayerAbility* Ability = Abilities.Find(Type);
 	if (CurrentAbility != Type || !Ability || Ability->CastDuration <= 0.f || !GetWorld()) return 0.f;
 	if (Type == EPlayerAbilityType::Execute) return FMath::Clamp(ExecuteCastElapsed / Ability->CastDuration, 0.f, 1.f);
+	if (Type == EPlayerAbilityType::JumpSlam && bLeapActive) return FMath::Clamp(LeapElapsed / FMath::Max(0.1f, LeapRetreatTime + LeapRiseTime + LeapFlightTime), 0.f, 1.f);
 	return FMath::Clamp(GetWorld()->GetTimerManager().GetTimerElapsed(CastTimerHandle) / Ability->CastDuration, 0.f, 1.f);
-}
-
-void UPlayerAbilityComponent::CreateAbilityHUD()
-{
-	if (AbilityHUD.IsValid() || !PlayerCharacter) return;
-	APlayerController* PC = Cast<APlayerController>(PlayerCharacter->GetController());
-	ULocalPlayer* LocalPlayer = PC ? PC->GetLocalPlayer() : nullptr;
-	UGameViewportClient* Viewport = LocalPlayer ? LocalPlayer->ViewportClient : nullptr;
-	if (!Viewport) return;
-	const TWeakObjectPtr<UPlayerAbilityComponent> WeakThis(this);
-	TSharedRef<SHorizontalBox> Squares = SNew(SHorizontalBox);
-	for (EPlayerAbilityType Type : { EPlayerAbilityType::Heal, EPlayerAbilityType::Execute, EPlayerAbilityType::Fireball })
-	{
-		Squares->AddSlot().AutoWidth().Padding(0.f, 0.f, 14.f, 0.f)
-		[
-			SNew(SBox).WidthOverride(52.f).HeightOverride(52.f)
-			[
-				SNew(SOverlay)
-				+ SOverlay::Slot()
-				[
-					SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).Padding(1.f)
-					.BorderBackgroundColor_Lambda([WeakThis, Type]() -> FSlateColor
-					{
-						if (WeakThis.IsValid() && WeakThis->CurrentAbility == Type) return FLinearColor(0.1f, 0.8f, 1.f);
-						return WeakThis.IsValid() && WeakThis->CanActivateAbility(Type) ? FLinearColor(1.f, 0.72f, 0.25f) : FLinearColor(0.4f, 0.43f, 0.5f);
-					})
-					[
-						SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(0.015f, 0.025f, 0.06f, 0.9f))
-					]
-				]
-				+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(0.f, 0.f, 0.f, -11.f)
-				[
-					SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 14)).ColorAndOpacity(FLinearColor::White)
-					.ShadowOffset(FVector2D(1.f, 1.f)).ShadowColorAndOpacity(FLinearColor::Black)
-					.Text_Lambda([WeakThis, Type]() { return WeakThis.IsValid() && WeakThis->PlayerCharacter ? WeakThis->PlayerCharacter->GetAbilityKeyText(Type) : FText::GetEmpty(); })
-				]
-			]
-		];
-	}
-	AbilityHUD = SNew(SOverlay).Visibility_Lambda([WeakThis]()
-	{
-		const UPlayerAbilityComponent* Self = WeakThis.Get();
-		return Self && Self->PlayerCharacter && Self->PlayerCharacter->IsLocallyControlled() && !Self->PlayerCharacter->IsDead() &&
-			!UGameplayStatics::IsGamePaused(Self) ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
-	})
-	+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Bottom).Padding(30.f, 0.f, 0.f, 34.f)[Squares];
-	HUDPlayer = LocalPlayer;
-	Viewport->AddViewportWidgetForPlayer(LocalPlayer, AbilityHUD.ToSharedRef(), 4);
-}
-
-void UPlayerAbilityComponent::RemoveAbilityHUD()
-{
-	if (AbilityHUD.IsValid() && HUDPlayer.IsValid() && HUDPlayer->ViewportClient)
-	{
-		HUDPlayer->ViewportClient->RemoveViewportWidgetForPlayer(HUDPlayer.Get(), AbilityHUD.ToSharedRef());
-	}
-	AbilityHUD.Reset();
-	HUDPlayer.Reset();
 }
 
 void UPlayerAbilityComponent::WriteState(FPlayerPersistentState& State) const
 {
 	State.CooldownsRemaining.Reset();
 	State.UnlockedAbilities = UnlockedAbilities;
+	State.SelectedOffensiveAbility = SelectedOffensiveAbility;
 	const float Now = GetWorld()->GetTimeSeconds();
 	for (const TPair<EPlayerAbilityType, float>& Pair : PlayerAbilityCooldowns)
 	{
@@ -196,11 +243,15 @@ void UPlayerAbilityComponent::WriteState(FPlayerPersistentState& State) const
 void UPlayerAbilityComponent::ReadState(const FPlayerPersistentState& State)
 {
 	UnlockedAbilities.Append(State.UnlockedAbilities);
+	SelectedOffensiveAbility = IsOffensiveAbility(State.SelectedOffensiveAbility) && IsAbilityUnlocked(State.SelectedOffensiveAbility)
+		? State.SelectedOffensiveAbility : EPlayerAbilityType::Fireball;
 	const float Now = GetWorld()->GetTimeSeconds();
 	for (const TPair<EPlayerAbilityType, float>& Pair : State.CooldownsRemaining)
 	{
-		const float AbilityCooldown = Now + Pair.Value;
-		PlayerAbilityCooldowns.Add(Pair.Key, AbilityCooldown);
+		const FPlayerAbility* Definition = Abilities.Find(Pair.Key);
+		if (!Definition) continue;
+		const float Remaining = FMath::Clamp(Pair.Value, 0.f, FMath::Max(0.f, Definition->Cooldown));
+		if (Remaining > 0.f) PlayerAbilityCooldowns.Add(Pair.Key, Now + Remaining);
 	}
 }
 
@@ -208,8 +259,13 @@ void UPlayerAbilityComponent::ReadState(const FPlayerPersistentState& State)
 void UPlayerAbilityComponent::TryActivateAbility(EPlayerAbilityType Type) 
 {
 	if (!CanActivateAbility(Type)) return;
+	if (!PrepareOffensiveAbility(Type)) return;
 
-	if (Type != EPlayerAbilityType::Fireball)
+	if (Type == EPlayerAbilityType::JumpSlam)
+	{
+		PlayerCharacter->PrepareForLeapAbility();
+	}
+	else if (Type != EPlayerAbilityType::Fireball)
 	{
 		PlayerCharacter->PrepareForStaffAttack();
 	}
@@ -227,7 +283,14 @@ void UPlayerAbilityComponent::TryActivateAbility(EPlayerAbilityType Type)
 
 	CurrentAbility = Type;
 
-	AbilityTarget = PlayerCharacter->GetLockOnTarget();
+	AbilityTarget = Type == EPlayerAbilityType::Absorb ? static_cast<AActor*>(FindNearbyRemnant()) : PlayerCharacter->GetLockOnTarget();
+	if (Type == EPlayerAbilityType::Absorb && !AbilityTarget.IsValid()) { CancelCurrentAbility(); return; }
+	if (Type == EPlayerAbilityType::Absorb)
+	{
+		PlayerCharacter->ConsumeMovementInputVector();
+		PlayerCharacter->GetCharacterMovement()->StopMovementImmediately();
+		StartAbsorptionEffect();
+	}
 	if (Type == EPlayerAbilityType::Execute)
 	{
 		PlayerCharacter->BeginExecuteCamera();
@@ -236,14 +299,18 @@ void UPlayerAbilityComponent::TryActivateAbility(EPlayerAbilityType Type)
 		UGameplayStatics::PlaySoundAtLocation(this, SoundSpellExecute, PlayerCharacter->GetActorLocation(), 1.0f, 1.0f);
 		StartExecuteSlowdown();
 	}
+	if ((Type == EPlayerAbilityType::Heal || Type == EPlayerAbilityType::SkyLaser) && Ability->CastDuration > 0.f)
+	{
+		// both casts allow slow walking, with normal movement restored on every exit
+		UCharacterMovementComponent* Movement = PlayerCharacter->GetCharacterMovement();
+		WalkSpeedBeforeCast = Movement->MaxWalkSpeed;
+		bCastMovementSlowed = true;
+		const float Multiplier = Type == EPlayerAbilityType::Heal ? HealWalkSpeedMultiplier : SkyLaserWalkSpeedMultiplier;
+		Movement->MaxWalkSpeed = WalkSpeedBeforeCast * FMath::Clamp(Multiplier, 0.f, 1.f);
+		Movement->Velocity = Movement->Velocity.GetClampedToMaxSize2D(Movement->MaxWalkSpeed);
+	}
 	if (Type == EPlayerAbilityType::Heal && Ability->CastDuration > 0.f)
 	{
-		// keep walking while healing, with the normal speed restored on every exit
-		UCharacterMovementComponent* Movement = PlayerCharacter->GetCharacterMovement();
-		WalkSpeedBeforeHeal = Movement->MaxWalkSpeed;
-		bHealMovementSlowed = true;
-		Movement->MaxWalkSpeed = WalkSpeedBeforeHeal * FMath::Clamp(HealWalkSpeedMultiplier, 0.f, 1.f);
-		Movement->Velocity = Movement->Velocity.GetClampedToMaxSize2D(Movement->MaxWalkSpeed);
 		StartHealEffect();
 		if (IsValid(HealGlyph)) HealGlyph->Destroy();
 		HealGlyph = SpawnCastGlyph(HealGlyphClass, Ability->CastDuration);
@@ -253,10 +320,20 @@ void UPlayerAbilityComponent::TryActivateAbility(EPlayerAbilityType Type)
 		if (IsValid(FireballGlyph)) FireballGlyph->Destroy();
 		FireballGlyph = SpawnCastGlyph(FireballGlyphClass, Ability->CastDuration);
 	}
+	if (Type == EPlayerAbilityType::PoisonSpit && Ability->CastDuration > 0.f)
+	{
+		if (IsValid(PoisonGlyph)) PoisonGlyph->Destroy();
+		PoisonGlyph = SpawnCastGlyph(PoisonGlyphClass, Ability->CastDuration);
+	}
 
 	PlayerAbilityCooldowns.Add(CurrentAbility, GetWorld()->GetTimeSeconds() + Ability->Cooldown);
 
 	OnAbilityStarted.Broadcast(Type, Ability->CastDuration);
+	if (Type == EPlayerAbilityType::JumpSlam)
+	{
+		BeginLeap();
+		return;
+	}
 
 	if (Ability->CastDuration <= 0) 
 	{
@@ -291,15 +368,17 @@ bool UPlayerAbilityComponent::CanActivateAbility(EPlayerAbilityType Type) const
 
 	if (PlayerCharacter->IsDead() || CurrentAbility != EPlayerAbilityType::None) return false;
 
-	if (PlayerCharacter->IsHitReacting() || PlayerCharacter->IsDodging())  return false;
+	const bool bLeap = Type == EPlayerAbilityType::JumpSlam;
+	if (PlayerCharacter->IsHitReacting() || (PlayerCharacter->IsDodging() && !bLeap)) return false;
 
 	UCharacterMovementComponent* PlayerMovement = PlayerCharacter->GetCharacterMovement();
 
-	if (!PlayerMovement || !PlayerMovement->IsMovingOnGround()) return false;
+	if (!PlayerMovement || (!PlayerMovement->IsMovingOnGround() && !(bLeap && PlayerMovement->IsFalling()))) return false;
 
 	if (StaffCombat->IsAttacking() || StaffCombat->IsGuarding()) return false;
 
-	if (!IsAbilityUnlocked(Type)) return false;
+	if (Type != EPlayerAbilityType::Absorb && !IsAbilityUnlocked(Type)) return false;
+	if (Type == EPlayerAbilityType::Absorb && !FindNearbyRemnant()) return false;
 
 	const float* AbilityCooldown = PlayerAbilityCooldowns.Find(Type);
 
@@ -331,6 +410,15 @@ void UPlayerAbilityComponent::UnlockAbility(EPlayerAbilityType Type)
 	bool bAlreadyInSet = false;
 	UnlockedAbilities.Add(Type, &bAlreadyInSet);
 	if (!bAlreadyInSet) {
+		if (IsOffensiveAbility(Type))
+		{
+			const EPlayerAbilityType Previous = SelectedOffensiveAbility;
+			SelectedOffensiveAbility = Type;
+			BeginSpellSwitch(Previous, Type);
+		}
+		UnlockMessage = FText::Format(NSLOCTEXT("Abilities", "Absorbed", "{0} absorbed — equipped on F"), GetAbilityDisplayName(Type));
+		UnlockMessageUntil = GetWorld()->GetTimeSeconds() + 4.f;
+		PersistAbilityProgress();
 		OnAbilityUnlocked.Broadcast(Type);
 	}
 }
@@ -341,11 +429,17 @@ float UPlayerAbilityComponent::GetRequiredMana(const FPlayerAbility& Ability) co
 	return Ability.bRequiresFullMana ? Mana->GetMaxResourceValue() : Ability.ManaCost;
 }
 
+bool UPlayerAbilityComponent::HasAbilityMana(EPlayerAbilityType Type) const
+{
+	const FPlayerAbility* Ability = Abilities.Find(Type);
+	return Mana && Ability && Mana->GetResourceValue() + UE_KINDA_SMALL_NUMBER >= GetRequiredMana(*Ability);
+}
+
 void UPlayerAbilityComponent::FinishCurrentAbility() 
 {
 	EPlayerAbilityType CurrentAbilityType = CurrentAbility;
 	CurrentAbility = EPlayerAbilityType::None;
-	RestoreHealMovementSpeed();
+	RestoreCastMovementSpeed();
 	StopCastAnimation();
 	switch (CurrentAbilityType) {
 		case EPlayerAbilityType::Heal:
@@ -366,6 +460,21 @@ void UPlayerAbilityComponent::FinishCurrentAbility()
 			ApplyAbilityEffectFireball();
 			break;
 		}
+		case EPlayerAbilityType::Absorb:
+			StopAbsorptionEffect();
+			FinishAbsorption();
+			break;
+		case EPlayerAbilityType::JumpSlam:
+			StopLeap();
+			break;
+		case EPlayerAbilityType::SkyLaser:
+			if (IsValid(ActiveSkyLaser)) ActiveSkyLaser->Fire();
+			ActiveSkyLaser = nullptr;
+			break;
+		case EPlayerAbilityType::PoisonSpit:
+			if (IsValid(PoisonGlyph)) PoisonGlyph->EndCameraPresentation(true);
+			ApplyAbilityEffectPoison();
+			break;
 		case EPlayerAbilityType::None:
 		{
 			break;
@@ -383,17 +492,22 @@ void UPlayerAbilityComponent::FinishCurrentAbility()
 
 void UPlayerAbilityComponent::CancelCurrentAbility()
 {
+	if (IsValid(ActiveSkyLaser)) ActiveSkyLaser->Destroy();
+	ActiveSkyLaser = nullptr;
+	StopLeap();
 	const bool bWasExecute = CurrentAbility == EPlayerAbilityType::Execute;
 	GetWorld()->GetTimerManager().ClearTimer(CastTimerHandle);
 	EPlayerAbilityType CurrentAbilityType = CurrentAbility;
 	CurrentAbility = EPlayerAbilityType::None;
-	RestoreHealMovementSpeed();
+	RestoreCastMovementSpeed();
 	StopCastAnimation();
 	if (CurrentAbilityType == EPlayerAbilityType::Heal)
 	{
 		StopHealEffect(PlayerCharacter && PlayerCharacter->IsDead());
 		if (IsValid(HealGlyph)) HealGlyph->EndCameraPresentation(false);
 	}
+	if (CurrentAbilityType == EPlayerAbilityType::Absorb) StopAbsorptionEffect(true);
+	if (CurrentAbilityType == EPlayerAbilityType::PoisonSpit && IsValid(PoisonGlyph)) PoisonGlyph->EndCameraPresentation(false);
 	if (CurrentAbilityType == EPlayerAbilityType::Fireball && IsValid(FireballGlyph)) FireballGlyph->EndCameraPresentation(false);
 	if (bWasExecute)
 	{
@@ -429,17 +543,18 @@ bool UPlayerAbilityComponent::IsCasting() const
 
 bool UPlayerAbilityComponent::IsMobileCasting() const
 {
-	return CurrentAbility == EPlayerAbilityType::Fireball || CurrentAbility == EPlayerAbilityType::Heal;
+	return CurrentAbility == EPlayerAbilityType::Fireball || CurrentAbility == EPlayerAbilityType::Heal ||
+		CurrentAbility == EPlayerAbilityType::PoisonSpit || CurrentAbility == EPlayerAbilityType::SkyLaser;
 }
 
-void UPlayerAbilityComponent::RestoreHealMovementSpeed()
+void UPlayerAbilityComponent::RestoreCastMovementSpeed()
 {
-	if (!bHealMovementSlowed) return;
+	if (!bCastMovementSlowed) return;
 	if (IsValid(PlayerCharacter))
 	{
-		PlayerCharacter->GetCharacterMovement()->MaxWalkSpeed = WalkSpeedBeforeHeal;
+		PlayerCharacter->GetCharacterMovement()->MaxWalkSpeed = WalkSpeedBeforeCast;
 	}
-	bHealMovementSlowed = false;
+	bCastMovementSlowed = false;
 }
 
 bool UPlayerAbilityComponent::IsInvulnerable() const
@@ -540,8 +655,9 @@ AGlyphDrawActor* UPlayerAbilityComponent::SpawnCastGlyph(TSubclassOf<AGlyphDrawA
 void UPlayerAbilityComponent::StartHealEffect()
 {
 	StopHealEffect(true);
-	if (!IsValid(PlayerCharacter) || !HealEffect) return;
-	ActiveHealEffect = UNiagaraFunctionLibrary::SpawnSystemAttached(HealEffect, PlayerCharacter->GetRootComponent(),
+	UNiagaraSystem* Effect = HealEffect.Get();
+	if (!IsValid(PlayerCharacter) || !Effect) return;
+	ActiveHealEffect = UNiagaraFunctionLibrary::SpawnSystemAttached(Effect, PlayerCharacter->GetRootComponent(),
 		NAME_None, FVector::ZeroVector, FRotator::ZeroRotator, EAttachLocation::SnapToTarget, true, false,
 		ENCPoolMethod::None, false);
 	if (!IsValid(ActiveHealEffect)) return;

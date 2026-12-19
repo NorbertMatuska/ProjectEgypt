@@ -5,6 +5,7 @@
 
 class UAnimMontage;
 class UNiagaraSystem;
+class USoundBase;
 
 UENUM(BlueprintType)
 enum class EEnemyAbilityType : uint8
@@ -114,13 +115,21 @@ struct PROJECTEGYPT_API FEnemyAbility
 	float LaserHeight = 1800.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Sky Laser", meta = (ClampMin = "0.05", Units = "s", EditCondition = "AbilityType == EEnemyAbilityType::SkyLaser"))
-	float LaserDuration = 0.3f;
+	float LaserDuration = 0.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Sky Laser", meta = (ClampMin = "0.0", Units = "s", EditCondition = "AbilityType == EEnemyAbilityType::SkyLaser"))
+	float LaserLockInTime = 0.2f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Sky Laser", meta = (EditCondition = "AbilityType == EEnemyAbilityType::SkyLaser"))
 	TObjectPtr<UNiagaraSystem> LaserEffect;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Audio")
+	TObjectPtr<USoundBase> CastSound;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Sky Laser", meta = (ClampMin = "0.0", ClampMax = "1.0", EditCondition = "AbilityType == EEnemyAbilityType::SkyLaser"))
-	float LaserCameraShakeScale = 0.25f;
+	float LaserCameraShakeScale = 0.45f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Sky Laser", meta = (ClampMin = "0.0", Units = "s", EditCondition = "AbilityType == EEnemyAbilityType::SkyLaser"))
+	float LaserScorchLifetime = 10.f;
 
 	float GetPlayRate() const { return FMath::Max(0.1f, MontagePlayRate); }
 	float GetWindupDuration() const { return FMath::Max(0.f, WindupTime) / GetPlayRate(); }

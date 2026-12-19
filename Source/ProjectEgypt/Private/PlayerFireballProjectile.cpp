@@ -2,6 +2,7 @@
 #include "AI/EnemyCharacter.h"
 #include "Camera/CameraShakeBase.h"
 #include "Components/SphereComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/ProjectileMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -10,6 +11,8 @@
 #include "UObject/ConstructorHelpers.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInterface.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
 
 APlayerFireballProjectile::APlayerFireballProjectile()
 {
@@ -83,7 +86,7 @@ void APlayerFireballProjectile::EndPlay(const EEndPlayReason::Type Reason)
 
 void APlayerFireballProjectile::HandleHit(UPrimitiveComponent*, AActor* OtherActor, UPrimitiveComponent*, FVector, const FHitResult& Hit)
 {
-	if (OtherActor != GetOwner()) Impact(OtherActor, Hit.ImpactPoint);
+	if (OtherActor != GetOwner()) Impact(OtherActor, Hit.ImpactPoint, Hit.ImpactNormal);
 }
 
 void APlayerFireballProjectile::HandleOverlap(UPrimitiveComponent*, AActor* OtherActor, UPrimitiveComponent*, int32, bool, const FHitResult&)
@@ -91,17 +94,50 @@ void APlayerFireballProjectile::HandleOverlap(UPrimitiveComponent*, AActor* Othe
 	if (OtherActor != GetOwner() && Cast<AEnemyCharacter>(OtherActor)) Impact(OtherActor, GetActorLocation());
 }
 
-void APlayerFireballProjectile::Impact(AActor* OtherActor, const FVector& Location)
+void APlayerFireballProjectile::Impact(AActor* OtherActor, const FVector& Location, const FVector& Normal)
 {
 	if (bImpacted) return;
 	bImpacted = true;
 	Collision->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Movement->StopMovementImmediately();
-	if (AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(OtherActor); Enemy && !Enemy->IsDead())
-	{
-		UGameplayStatics::ApplyDamage(Enemy, ImpactDamage, GetInstigatorController(), this, nullptr);
-	}
+	ApplyExplosionDamage(Cast<AEnemyCharacter>(OtherActor), Location + Normal.GetSafeNormal() * 3.f);
 	if (ImpactEffect) UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, ImpactEffect, Location);
 	if (ImpactCameraShake) UGameplayStatics::PlayWorldCameraShake(this, ImpactCameraShake, Location, 150.f, 1800.f);
 	Destroy();
+}
+
+void APlayerFireballProjectile::ApplyExplosionDamage(AEnemyCharacter* HitEnemy, const FVector& Location)
+{
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(FireballExplosion), false, this);
+	Query.AddIgnoredActor(GetOwner());
+	Query.AddIgnoredActor(GetInstigator());
+	TArray<AEnemyCharacter*> Enemies;
+	for (TActorIterator<AEnemyCharacter> It(GetWorld()); It; ++It)
+	{
+		// overlapping bodies must not shield each other from the same blast
+		Query.AddIgnoredActor(*It);
+		if (!It->IsDead()) Enemies.Add(*It);
+	}
+	for (AEnemyCharacter* Enemy : Enemies)
+	{
+		if (!IsValid(Enemy) || Enemy->IsDead() || Enemy == GetOwner()) continue;
+		if (Enemy != HitEnemy)
+		{
+			FVector Point = Enemy->GetCombatTargetLocation();
+			if (Point.Equals(Enemy->GetActorLocation(), 1.f))
+			{
+				const UCapsuleComponent* Capsule = Enemy->GetCapsuleComponent();
+				const FVector Centre = Capsule->GetComponentLocation();
+				const FVector Axis = Capsule->GetUpVector();
+				const float Radius = Capsule->GetScaledCapsuleRadius();
+				const float HalfSegment = FMath::Max(0.f, Capsule->GetScaledCapsuleHalfHeight() - Radius);
+				const FVector OnAxis = FMath::ClosestPointOnSegment(Location, Centre - Axis * HalfSegment, Centre + Axis * HalfSegment);
+				const FVector Offset = Location - OnAxis;
+				Point = OnAxis + Offset.GetClampedToMaxSize(Radius);
+			}
+			if (FVector::DistSquared(Location, Point) > FMath::Square(FMath::Max(0.f, ExplosionRadius)) ||
+				GetWorld()->LineTraceTestByChannel(Location, Point, ECC_Visibility, Query)) continue;
+		}
+		UGameplayStatics::ApplyDamage(Enemy, ImpactDamage, GetInstigatorController(), this, nullptr);
+	}
 }

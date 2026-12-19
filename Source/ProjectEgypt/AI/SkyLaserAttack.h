@@ -8,7 +8,6 @@ class AEnemyCharacter;
 class AGlyphDrawActor;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
-class UProceduralMeshComponent;
 class UStaticMeshComponent;
 class UNiagaraSystem;
 class UCameraShakeBase;
@@ -22,6 +21,7 @@ class PROJECTEGYPT_API ASkyLaserAttack : public AActor
 public:
 	ASkyLaserAttack();
 	bool StartWarning(AEnemyCharacter* Caster, AActor* Target, const FEnemyAbility& Ability);
+	bool StartWarningAtLocation(APawn* Caster, const FVector& Location, const FEnemyAbility& Ability, AActor* IgnoreTarget = nullptr);
 	void Fire();
 	virtual void Tick(float DeltaSeconds) override;
 
@@ -29,10 +29,11 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
-	void BuildWarningRing();
-
-	UPROPERTY(VisibleAnywhere)
-	TObjectPtr<UProceduralMeshComponent> WarningRing;
+	void StartCastShake();
+	bool HasLivingSource() const;
+	bool UpdateWarningLocation(const FVector& Location, AActor* IgnoreTarget);
+	void UpdateWarningTarget();
+	void ApplyBeamDamage();
 
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UStaticMeshComponent> Beam;
@@ -42,6 +43,9 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInterface> LaserMaterial;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> ScorchMaterial;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> MaterialInstance;
@@ -55,12 +59,24 @@ private:
 	UPROPERTY()
 	TSubclassOf<UCameraShakeBase> CameraShake;
 
-	TWeakObjectPtr<AEnemyCharacter> Source;
+	UPROPERTY()
+	TSubclassOf<UCameraShakeBase> CastCameraShake;
+
+	TArray<TWeakObjectPtr<UCameraShakeBase>> ActiveCastShakes;
+
+	TWeakObjectPtr<APawn> Source;
+	TWeakObjectPtr<AActor> WarningTarget;
+	TSet<TWeakObjectPtr<AActor>> DamagedTargets;
 	float Radius = 130.f;
 	float Height = 1800.f;
+	float MaxHeight = 1800.f;
 	float Damage = 25.f;
-	float Duration = 0.3f;
+	float Duration = 0.5f;
 	float Elapsed = 0.f;
-	float CameraShakeScale = 0.25f;
+	float WarningElapsed = 0.f;
+	float TrackingDuration = 0.f;
+	FVector GroundNormal = FVector::UpVector;
+	float CameraShakeScale = 0.45f;
+	float ScorchLifetime = 10.f;
 	bool bFired = false;
 };

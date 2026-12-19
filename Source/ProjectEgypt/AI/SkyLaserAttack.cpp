@@ -8,8 +8,8 @@
 #include "GlyphDrawActor.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
-#include "ProceduralMeshComponent.h"
 #include "SetCharacter.h"
+#include "PlayerAbilityComponent.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Camera/CameraShakeBase.h"
 #include "Camera/PlayerCameraManager.h"
@@ -22,116 +22,161 @@ ASkyLaserAttack::ASkyLaserAttack()
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = false;
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
-	WarningRing = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("WarningRing"));
-	WarningRing->SetupAttachment(RootComponent);
 	Beam = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Beam"));
 	Beam->SetupAttachment(RootComponent);
-	for (UMeshComponent* Mesh : { static_cast<UMeshComponent*>(WarningRing.Get()), static_cast<UMeshComponent*>(Beam.Get()) })
-	{
-		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		Mesh->SetGenerateOverlapEvents(false);
-		Mesh->SetCanEverAffectNavigation(false);
-		Mesh->SetCastShadow(false);
-		Mesh->SetReceivesDecals(false);
-	}
+	Beam->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Beam->SetGenerateOverlapEvents(false);
+	Beam->SetCanEverAffectNavigation(false);
+	Beam->SetCastShadow(false);
+	Beam->SetReceivesDecals(false);
 	Beam->SetVisibility(false);
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cylinder(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
 	Beam->SetStaticMesh(Cylinder.Object);
-	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Material(TEXT("/Game/efekty/NS_Glyphs/M_SkyLaser.M_SkyLaser"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Material(TEXT("/Game/efekty/NS_SkyLaser/M_SkyLaser.M_SkyLaser"));
 	LaserMaterial = Material.Object;
 	static ConstructorHelpers::FClassFinder<AGlyphDrawActor> Rune(TEXT("/Game/efekty/NS_Glyphs/BP_SkyGlyph"));
 	GlyphClass = Rune.Class;
 	static ConstructorHelpers::FClassFinder<UCameraShakeBase> Shake(TEXT("/Game/Player/Abilities/BP_FireballImpactShake"));
 	CameraShake = Shake.Class;
+	static ConstructorHelpers::FClassFinder<UCameraShakeBase> CastShake(TEXT("/Game/efekty/NS_SkyLaser/BP_SkyLaserCastShake"));
+	CastCameraShake = CastShake.Class;
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Scorch(TEXT("/Game/efekty/NS_SkyLaser/M_SkyLaserScorch.M_SkyLaserScorch"));
+	ScorchMaterial = Scorch.Object;
 }
 
 bool ASkyLaserAttack::StartWarning(AEnemyCharacter* Caster, AActor* Target, const FEnemyAbility& Ability)
 {
 	if (!IsValid(Caster) || !IsValid(Target)) return false;
+	FVector Feet = Target->GetActorLocation();
+	if (const ACharacter* Character = Cast<ACharacter>(Target)) Feet.Z -= Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	return StartWarningAtLocation(Caster, Feet, Ability, Target);
+}
+
+bool ASkyLaserAttack::StartWarningAtLocation(APawn* Caster, const FVector& Location, const FEnemyAbility& Ability, AActor* IgnoreTarget)
+{
+	if (!IsValid(Caster)) return false;
 	Source = Caster;
+	WarningTarget = IgnoreTarget;
 	Radius = FMath::Max(1.f, Ability.ImpactRadius);
-	Height = FMath::Max(100.f, Ability.LaserHeight);
+	MaxHeight = FMath::Max(100.f, Ability.LaserHeight);
 	Damage = FMath::Max(0.f, Ability.Damage);
 	Duration = FMath::Max(0.05f, Ability.LaserDuration);
+	const float WarningDuration = Ability.GetWindupDuration() + Ability.GetActiveDuration();
+	TrackingDuration = FMath::Max(0.f, WarningDuration - FMath::Clamp(Ability.LaserLockInTime, 0.f, WarningDuration));
+	WarningElapsed = 0.f;
 	LaserEffect = Ability.LaserEffect;
 	CameraShakeScale = FMath::Clamp(Ability.LaserCameraShakeScale, 0.f, 1.f);
-	FVector Feet = Target->GetActorLocation();
-	if (const ACharacter* Character = Cast<ACharacter>(Target))
-	{
-		Feet.Z -= Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-	}
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(SkyLaserGround), false, Caster);
-	Params.AddIgnoredActor(Target);
-	FHitResult Ground;
-	if (!GetWorld()->LineTraceSingleByChannel(Ground, Feet + FVector(0, 0, 50), Feet - FVector(0, 0, 2000), ECC_Visibility, Params) ||
-		Ground.ImpactNormal.Z < 0.5f)
-	{
-		return false;
-	}
-	// lock the warning to the ground so the player can leave it behind
-	SetActorLocation(Ground.ImpactPoint + Ground.ImpactNormal * 3.f);
-	WarningRing->SetWorldRotation(FRotationMatrix::MakeFromZ(Ground.ImpactNormal).Rotator());
-	FHitResult Ceiling;
-	if (GetWorld()->LineTraceSingleByChannel(Ceiling, GetActorLocation(), GetActorLocation() + FVector(0, 0, Height), ECC_Visibility, Params))
-	{
-		Height = FMath::Max(1.f, Ceiling.Distance);
-	}
+	ScorchLifetime = FMath::Max(0.f, Ability.LaserScorchLifetime);
+	if (!UpdateWarningLocation(Location, IgnoreTarget)) return false;
 	MaterialInstance = UMaterialInstanceDynamic::Create(LaserMaterial, this);
-	WarningRing->SetMaterial(0, MaterialInstance);
 	Beam->SetMaterial(0, MaterialInstance);
-	BuildWarningRing();
 	if (GlyphClass)
 	{
-		const FVector UpOnGround = FVector::VectorPlaneProject(Caster->GetActorLocation() - GetActorLocation(), Ground.ImpactNormal).GetSafeNormal();
-		const FRotator Rotation = FRotationMatrix::MakeFromXZ(Ground.ImpactNormal,
+		const FVector UpOnGround = FVector::VectorPlaneProject(Caster->GetActorLocation() - GetActorLocation(), GroundNormal).GetSafeNormal();
+		const FRotator Rotation = FRotationMatrix::MakeFromXZ(GroundNormal,
 			UpOnGround.IsNearlyZero() ? FVector::ForwardVector : UpOnGround).Rotator();
 		FActorSpawnParameters Spawn;
 		Spawn.Owner = Caster;
-		Glyph = GetWorld()->SpawnActor<AGlyphDrawActor>(GlyphClass, GetActorLocation() + Ground.ImpactNormal, Rotation, Spawn);
+		Glyph = GetWorld()->SpawnActor<AGlyphDrawActor>(GlyphClass, GetActorLocation() + GroundNormal, Rotation, Spawn);
 		if (Glyph)
 		{
 			Glyph->SetActorScale3D(FVector(Radius / 110.f));
-			Glyph->StartDrawing(Ability.GetWindupDuration() + Ability.GetActiveDuration());
+			Glyph->StartDrawing(WarningDuration);
 		}
 	}
-	SetLifeSpan(Ability.GetWindupDuration() + Ability.GetActiveDuration() + Duration + 2.f);
+	SetLifeSpan(WarningDuration + Duration + 2.f);
+	SetActorTickEnabled(true);
+	StartCastShake();
+	if (Ability.CastSound) UGameplayStatics::PlaySoundAtLocation(this, Ability.CastSound, Caster->GetActorLocation());
 	return true;
 }
 
-void ASkyLaserAttack::BuildWarningRing()
+bool ASkyLaserAttack::HasLivingSource() const
 {
-	TArray<FVector> Vertices;
-	TArray<int32> Triangles;
-	TArray<FVector> Normals;
-	TArray<FVector2D> UVs;
-	constexpr int32 Segments = 64;
-	for (int32 Index = 0; Index <= Segments; ++Index)
+	const APawn* Caster = Source.Get();
+	const AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(Caster);
+	const ASetCharacter* Player = Cast<ASetCharacter>(Caster);
+	return IsValid(Caster) && (!Enemy || !Enemy->IsDead()) && (!Player || !Player->IsDead());
+}
+
+bool ASkyLaserAttack::UpdateWarningLocation(const FVector& Location, AActor* IgnoreTarget)
+{
+	APawn* Caster = Source.Get();
+	if (!Caster) return false;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(SkyLaserGround), false, Caster);
+	if (Cast<APawn>(IgnoreTarget)) Params.AddIgnoredActor(IgnoreTarget);
+	FHitResult Ground;
+	if (!GetWorld()->LineTraceSingleByChannel(Ground, Location + FVector(0, 0, 50), Location - FVector(0, 0, 2000), ECC_Visibility, Params) || Ground.ImpactNormal.Z < 0.5f) return false;
+	GroundNormal = Ground.ImpactNormal;
+	SetActorLocation(Ground.ImpactPoint + GroundNormal * 3.f);
+	Height = MaxHeight;
+	FHitResult Ceiling;
+	if (GetWorld()->LineTraceSingleByChannel(Ceiling, GetActorLocation(), GetActorLocation() + FVector(0, 0, Height), ECC_Visibility, Params)) Height = FMath::Max(1.f, Ceiling.Distance);
+	if (IsValid(Glyph))
 	{
-		const float Angle = 2.f * PI * Index / Segments;
-		const FVector Direction(FMath::Cos(Angle), FMath::Sin(Angle), 0.f);
-		Vertices.Add(Direction * FMath::Max(0.f, Radius - 4.f));
-		Vertices.Add(Direction * Radius);
-		Normals.Append({ FVector::UpVector, FVector::UpVector });
-		UVs.Append({ FVector2D(0.f, 0.f), FVector2D(1.f, 1.f) });
-		if (Index < Segments)
+		const FVector UpOnGround = FVector::VectorPlaneProject(Caster->GetActorLocation() - GetActorLocation(), GroundNormal).GetSafeNormal();
+		const FRotator Rotation = FRotationMatrix::MakeFromXZ(GroundNormal, UpOnGround.IsNearlyZero() ? FVector::ForwardVector : UpOnGround).Rotator();
+		// move the drawing without restarting any of its strokes
+		Glyph->SetActorLocationAndRotation(GetActorLocation() + GroundNormal, Rotation);
+	}
+	return true;
+}
+
+void ASkyLaserAttack::UpdateWarningTarget()
+{
+	if (const ASetCharacter* Player = Cast<ASetCharacter>(Source.Get()))
+	{
+		FVector Point;
+		AActor* Target = nullptr;
+		if (const UPlayerAbilityComponent* Abilities = Player->GetAbilityComponent(); Abilities && Abilities->GetSkyLaserAim(Point, Target)) UpdateWarningLocation(Point, Target);
+		return;
+	}
+	AActor* Target = WarningTarget.Get();
+	if (!IsValid(Target)) return;
+	FVector Feet = Target->GetActorLocation();
+	if (const ACharacter* Character = Cast<ACharacter>(Target)) Feet.Z -= Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	UpdateWarningLocation(Feet, Target);
+}
+
+void ASkyLaserAttack::StartCastShake()
+{
+	if (!CastCameraShake || CameraShakeScale <= 0.f) return;
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		APlayerController* Player = It->Get();
+		if (!Player || !Player->IsLocalController() || !Player->PlayerCameraManager) continue;
+		const float Distance = FVector::Dist(Player->PlayerCameraManager->GetCameraLocation(), GetActorLocation());
+		const float Falloff = 1.f - FMath::Clamp((Distance - Radius) / 1400.f, 0.f, 1.f);
+		if (Falloff > 0.f)
 		{
-			const int32 Start = Index * 2;
-			Triangles.Append({ Start, Start + 1, Start + 2, Start + 1, Start + 3, Start + 2 });
+			if (UCameraShakeBase* Shake = Player->PlayerCameraManager->StartCameraShake(CastCameraShake, CameraShakeScale * 0.75f * Falloff * Falloff))
+			{
+				ActiveCastShakes.Add(Shake);
+			}
 		}
 	}
-	WarningRing->CreateMeshSection_LinearColor(0, Vertices, Triangles, Normals, UVs,
-		TArray<FLinearColor>(), TArray<FProcMeshTangent>(), false);
 }
 
 void ASkyLaserAttack::Fire()
 {
-	AEnemyCharacter* Caster = Source.Get();
-	if (bFired || !Caster || Caster->IsDead()) return;
+	APawn* Caster = Source.Get();
+	if (bFired || !HasLivingSource()) return;
 	bFired = true;
-	if (Glyph) Glyph->FadeOut();
+	Elapsed = 0.f;
+	if (IsValid(Glyph))
+	{
+		if (Glyph->LeaveGroundImprint(ScorchMaterial, ScorchLifetime, 2.f))
+		{
+			// keep the brush mark close to the floor after the warning light goes out
+			Glyph->AddActorWorldOffset(-Glyph->GetActorForwardVector() * 3.5f);
+			Glyph->SetOwner(nullptr);
+			Glyph = nullptr;
+		}
+		else Glyph->FadeOut();
+	}
 	Beam->SetRelativeLocation(FVector(0, 0, Height * 0.5f));
 	Beam->SetRelativeScale3D(FVector(Radius / 50.f, Radius / 50.f, Height / 100.f));
-	Beam->SetVisibility(true);
+	Beam->SetVisibility(!LaserEffect);
 	if (LaserEffect)
 	{
 		// the one-shot effect finishes naturally after the beam fades
@@ -150,37 +195,66 @@ void ASkyLaserAttack::Fire()
 	}
 	SetActorTickEnabled(true);
 	SetLifeSpan(Duration);
-	for (TActorIterator<ASetCharacter> It(GetWorld()); It; ++It)
+	ApplyBeamDamage();
+}
+
+void ASkyLaserAttack::ApplyBeamDamage()
+{
+	APawn* Caster = Source.Get();
+	if (!Caster) return;
+	const bool bPlayerCast = Cast<ASetCharacter>(Caster) != nullptr;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(SkyLaserObstruction), false, Caster);
+	TArray<ACharacter*> Targets;
+	for (TActorIterator<ACharacter> It(GetWorld()); It; ++It)
 	{
-		ASetCharacter* Player = *It;
-		const UCapsuleComponent* Capsule = Player->GetCapsuleComponent();
-		const FVector Location = Player->GetActorLocation();
-		if (Player->IsDead() || FVector::DistSquared2D(Location, GetActorLocation()) > FMath::Square(Radius + Capsule->GetScaledCapsuleRadius()) ||
+		// characters cannot shield other targets inside the same column
+		Params.AddIgnoredActor(*It);
+		if (bPlayerCast ? Cast<AEnemyCharacter>(*It) != nullptr : Cast<ASetCharacter>(*It) != nullptr) Targets.Add(*It);
+	}
+	for (ACharacter* Target : Targets)
+	{
+		const TWeakObjectPtr<AActor> Key(Target);
+		if (!IsValid(Target) || DamagedTargets.Contains(Key)) continue;
+		const AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(Target);
+		const ASetCharacter* Player = Cast<ASetCharacter>(Target);
+		if ((Enemy && Enemy->IsDead()) || (Player && (Player->IsDead() || Player->IsDodging()))) continue;
+		const UCapsuleComponent* Capsule = Target->GetCapsuleComponent();
+		const FVector Location = Enemy ? Enemy->GetCombatTargetLocation() : Target->GetActorLocation();
+		if (FVector::DistSquared2D(Location, GetActorLocation()) > FMath::Square(Radius + Capsule->GetScaledCapsuleRadius()) ||
 			Location.Z + Capsule->GetScaledCapsuleHalfHeight() < GetActorLocation().Z ||
-			Location.Z - Capsule->GetScaledCapsuleHalfHeight() > GetActorLocation().Z + Height)
-		{
-			continue;
-		}
-		FCollisionQueryParams Params(SCENE_QUERY_STAT(SkyLaserObstruction), false, Caster);
-		Params.AddIgnoredActor(Player);
-		if (!GetWorld()->LineTraceTestByChannel(GetActorLocation() + FVector(0, 0, 10), Location, ECC_Visibility, Params))
-		{
-			// area damage bypasses guard; the player's dodge still grants protection
-			UGameplayStatics::ApplyDamage(Player, Damage, Caster->GetController(), Caster, nullptr);
-		}
+			Location.Z - Capsule->GetScaledCapsuleHalfHeight() > GetActorLocation().Z + Height) continue;
+		if (GetWorld()->LineTraceTestByChannel(GetActorLocation() + FVector(0, 0, 10), Location, ECC_Visibility, Params)) continue;
+		// entry during the beam can hit once; invulnerable dodges do not consume that hit
+		if (UGameplayStatics::ApplyDamage(Target, Damage, Caster->GetController(), Caster, nullptr) > 0.f) DamagedTargets.Add(Key);
 	}
 }
 
 void ASkyLaserAttack::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (!HasLivingSource()) { Destroy(); return; }
+	if (!bFired)
+	{
+		WarningElapsed += FMath::Max(0.f, DeltaSeconds);
+		if (WarningElapsed < TrackingDuration) UpdateWarningTarget();
+		return;
+	}
 	Elapsed += DeltaSeconds;
+	if (Elapsed <= Duration) ApplyBeamDamage();
 	const float Progress = FMath::Clamp(Elapsed / Duration, 0.f, 1.f);
 	if (MaterialInstance) MaterialInstance->SetScalarParameterValue(TEXT("Opacity"), 0.65f * (1.f - Progress * Progress));
 }
 
 void ASkyLaserAttack::EndPlay(const EEndPlayReason::Type Reason)
 {
+	for (const TWeakObjectPtr<UCameraShakeBase>& WeakShake : ActiveCastShakes)
+	{
+		if (UCameraShakeBase* Shake = WeakShake.Get())
+		{
+			if (APlayerCameraManager* Camera = Shake->GetCameraManager()) Camera->StopCameraShake(Shake, false);
+		}
+	}
+	ActiveCastShakes.Reset();
 	if (IsValid(Glyph)) Glyph->Destroy();
 	Super::EndPlay(Reason);
 }

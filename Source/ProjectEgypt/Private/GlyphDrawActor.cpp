@@ -160,6 +160,26 @@ void AGlyphDrawActor::SetDrawProgress(float Progress)
 	UpdateDrawing(Progress);
 }
 
+bool AGlyphDrawActor::LeaveGroundImprint(UMaterialInterface* Material, float Lifetime, float FadeDuration)
+{
+	if (!Material || Lifetime <= 0.f || bCameraPresentation) return false;
+	bWorldFading = false;
+	SetDrawProgress(1.f);
+	StrokeMaterial = Material;
+	StrokeInstance = UMaterialInstanceDynamic::Create(Material, this);
+	StrokeInstance->SetScalarParameterValue(TEXT("GlyphOpacity"), 1.f);
+	for (int32 Index = 0; Index < StrokeMesh->GetNumSections(); ++Index) StrokeMesh->SetMaterial(Index, StrokeInstance);
+	FadeOutTime = FMath::Clamp(FadeDuration, 0.01f, Lifetime);
+	const float HoldTime = Lifetime - FadeOutTime;
+	SetLifeSpan(Lifetime + 0.1f);
+	if (HoldTime > UE_KINDA_SMALL_NUMBER)
+	{
+		GetWorldTimerManager().SetTimer(DrawDelayTimer, this, &AGlyphDrawActor::FadeOut, HoldTime, false);
+	}
+	else FadeOut();
+	return true;
+}
+
 void AGlyphDrawActor::RebuildDrawing()
 {
 	BuildStrokeMeshes();
