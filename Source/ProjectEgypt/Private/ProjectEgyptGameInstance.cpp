@@ -3,6 +3,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "ProjectEgyptSaveGame.h"
 #include "ProjectEgypt.h"
+#include "Async/Async.h"
 
 
 namespace
@@ -30,6 +31,15 @@ void UProjectEgyptGameInstance::ClearPlayerState()
 	bHasPlayerState = false;
 }
 
+void UProjectEgyptGameInstance::Shutdown()
+{
+	GetTimerManager().ClearTimer(SaveCompletionTimer);
+	if (ActiveSaveTask.IsValid() && !ActiveSaveTask.Get()) UE_LOG(LogProjectEgyptAI, Warning, TEXT("Could not finish saving player progress"));
+	ActiveSave = nullptr;
+	if (PendingSave) QueueSave(PendingSave, false);
+	Super::Shutdown();
+}
+
 void UProjectEgyptGameInstance::StorePlayerState(const FPlayerPersistentState& State)
 {
 	StoredPlayerState = State;
@@ -50,7 +60,13 @@ void UProjectEgyptGameInstance::Autosave()
 	SavePlayer(Player);
 }
 
-void UProjectEgyptGameInstance::SavePlayer(ASetCharacter* Player)
+void UProjectEgyptGameInstance::SaveBeforeLeaving() {
+	ASetCharacter* Player = Cast<ASetCharacter>(UGameplayStatics::GetPlayerCharacter(this, 0));
+	SavePlayer(Player, false);
+}
+
+
+void UProjectEgyptGameInstance::SavePlayer(ASetCharacter* Player, bool bAsync)
 {
 	if (!Player || Player->IsDead() || Player->IsInCombat() || bNewGamePending) return;
 	FPlayerPersistentState State = Player->CapturePersistentState();
@@ -59,8 +75,8 @@ void UProjectEgyptGameInstance::SavePlayer(ASetCharacter* Player)
 	UProjectEgyptSaveGame* Save = Cast<UProjectEgyptSaveGame>(UGameplayStatics::CreateSaveGameObject(UProjectEgyptSaveGame::StaticClass()));
 	if (!Save) return;
 	Save->PlayerState = State;
-	QueueSave(Save);
-	UE_LOG(LogProjectEgyptAI, Log, TEXT("Autosave"));
+	QueueSave(Save, bAsync);
+	if (bAsync) UE_LOG(LogProjectEgyptAI, Log, TEXT("Autosave"));
 }
 
 void UProjectEgyptGameInstance::SaveAbilityProgress(ASetCharacter* Player, bool bReplaceUnlockedAbilities)
@@ -88,17 +104,43 @@ void UProjectEgyptGameInstance::SaveAbilityProgress(ASetCharacter* Player, bool 
 	QueueSave(Save);
 }
 
-void UProjectEgyptGameInstance::QueueSave(UProjectEgyptSaveGame* Save)
+void UProjectEgyptGameInstance::QueueSave(UProjectEgyptSaveGame* Save, bool bAsync)
 {
 	LastSave = Save;
+	if (!bAsync)
+	{
+		// finish the older write before the final save on quit can replace it
+		GetTimerManager().ClearTimer(SaveCompletionTimer);
+		if (ActiveSaveTask.IsValid() && !ActiveSaveTask.Get()) UE_LOG(LogProjectEgyptAI, Warning, TEXT("Could not finish saving player progress"));
+		ActiveSaveTask = TFuture<bool>();
+		ActiveSave = nullptr;
+		PendingSave = nullptr;
+		if (!UGameplayStatics::SaveGameToSlot(Save, AutosaveSlotName, 0)) UE_LOG(LogProjectEgyptAI, Warning, TEXT("Could not save player progress to %s"), *AutosaveSlotName);
+		return;
+	}
 	if (ActiveSave)
 	{
 		PendingSave = Save;
 		return;
 	}
+	TArray<uint8> Data;
+	if (!UGameplayStatics::SaveGameToMemory(Save, Data)) return;
 	ActiveSave = Save;
-	UGameplayStatics::AsyncSaveGameToSlot(Save, AutosaveSlotName, 0,
-		FAsyncSaveGameToSlotDelegate::CreateUObject(this, &UProjectEgyptGameInstance::HandleSaveCompleted));
+	// serialize objects on the game thread; only the byte write runs in the background
+	ActiveSaveTask = Async(EAsyncExecution::ThreadPool, [Data = MoveTemp(Data)]()
+	{
+		return UGameplayStatics::SaveDataToSlot(Data, AutosaveSlotName, 0);
+	});
+	GetTimerManager().SetTimer(SaveCompletionTimer, this, &UProjectEgyptGameInstance::PollSaveCompleted, 0.05f, true);
+}
+
+void UProjectEgyptGameInstance::PollSaveCompleted()
+{
+	if (!ActiveSaveTask.IsValid() || !ActiveSaveTask.IsReady()) return;
+	const bool bSuccess = ActiveSaveTask.Get();
+	ActiveSaveTask = TFuture<bool>();
+	GetTimerManager().ClearTimer(SaveCompletionTimer);
+	HandleSaveCompleted(AutosaveSlotName, 0, bSuccess);
 }
 
 void UProjectEgyptGameInstance::HandleSaveCompleted(const FString& Slot, int32 UserIndex, bool bSuccess)
@@ -154,4 +196,13 @@ void UProjectEgyptGameInstance::FinishNewGame()
 {
 	UGameplayStatics::DeleteGameInSlot(AutosaveSlotName, 0);
 	UGameplayStatics::OpenLevelBySoftObjectPtr(this, TSoftObjectPtr<UWorld>(NewGameLevel));
+}
+
+void UProjectEgyptGameInstance::RespawnGame()
+{
+	if (!HasSave() || LastSave->PlayerState.Level.IsNull()) return;
+	FPlayerPersistentState State = LastSave->PlayerState;
+	State.bResetVitals = true;
+	StorePlayerState(State);
+	UGameplayStatics::OpenLevelBySoftObjectPtr(this, TSoftObjectPtr<UWorld>(LastSave->PlayerState.Level));
 }

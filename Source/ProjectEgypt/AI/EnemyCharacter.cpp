@@ -229,6 +229,7 @@ void AEnemyCharacter::OnAbilityStarted_Implementation(const FEnemyAbility& Abili
 	}
 	if (Ability.AbilityType == EEnemyAbilityType::LeapSlam)
 	{
+		if (Ability.CastSound) UGameplayStatics::PlaySoundAtLocation(this, Ability.CastSound, GetActorLocation());
 		StopAnimMontage();
 		return;
 	}

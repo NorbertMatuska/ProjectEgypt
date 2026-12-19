@@ -87,6 +87,7 @@ bool ASkyLaserAttack::StartWarningAtLocation(APawn* Caster, const FVector& Locat
 	SetLifeSpan(WarningDuration + Duration + 2.f);
 	SetActorTickEnabled(true);
 	StartCastShake();
+	if (Ability.CastSound) UGameplayStatics::PlaySoundAtLocation(this, Ability.CastSound, Caster->GetActorLocation());
 	return true;
 }
 

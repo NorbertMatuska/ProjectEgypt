@@ -154,12 +154,18 @@ void UPlayerAbilityComponent::StartAbsorptionEffect()
 
 void UPlayerAbilityComponent::UpdateAbsorptionEffect()
 {
-	if (!IsValid(ActiveAbsorptionEffect) || !IsValid(PlayerCharacter) || !AbilityTarget.IsValid()) return;
+	if (!IsValid(ActiveAbsorptionEffect))
+	{
+		GetWorld()->GetTimerManager().ClearTimer(AbsorptionEffectTimer);
+		ActiveAbsorptionEffect = nullptr;
+		return;
+	}
+	if (!IsValid(PlayerCharacter) || PlayerCharacter->IsDead()) { StopAbsorptionEffect(true); return; }
 	const USkeletalMeshComponent* Mesh = PlayerCharacter->GetMesh();
 	const FVector Target = Mesh && Mesh->DoesSocketExist(AbsorptionHandSocket)
 		? Mesh->GetSocketLocation(AbsorptionHandSocket)
 		: PlayerCharacter->GetActorLocation() + FVector(0, 0, 35);
-	const FVector Source = AbilityTarget->GetActorLocation();
+	const FVector Source = IsAbsorbing() && AbilityTarget.IsValid() ? AbilityTarget->GetActorLocation() : ActiveAbsorptionEffect->GetComponentLocation();
 	ActiveAbsorptionEffect->SetVariablePosition(TEXT("User.SourcePosition"), Source);
 	ActiveAbsorptionEffect->SetVariablePosition(TEXT("User.TargetPosition"), Target);
 	ActiveAbsorptionEffect->SetVariableVec3(TEXT("User.FlowAxis"), (Target - Source).GetSafeNormal());
@@ -167,9 +173,14 @@ void UPlayerAbilityComponent::UpdateAbsorptionEffect()
 
 void UPlayerAbilityComponent::StopAbsorptionEffect(bool bImmediate)
 {
+	if (!bImmediate && IsValid(ActiveAbsorptionEffect))
+	{
+		// keep the last particles aimed at the moving hand after spawning stops
+		ActiveAbsorptionEffect->Deactivate();
+		return;
+	}
 	if (GetWorld()) GetWorld()->GetTimerManager().ClearTimer(AbsorptionEffectTimer);
 	if (!IsValid(ActiveAbsorptionEffect)) return;
-	if (bImmediate) ActiveAbsorptionEffect->DestroyComponent();
-	else ActiveAbsorptionEffect->Deactivate();
+	ActiveAbsorptionEffect->DestroyComponent();
 	ActiveAbsorptionEffect = nullptr;
 }

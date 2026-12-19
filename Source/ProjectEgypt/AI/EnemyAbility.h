@@ -5,6 +5,7 @@
 
 class UAnimMontage;
 class UNiagaraSystem;
+class USoundBase;
 
 UENUM(BlueprintType)
 enum class EEnemyAbilityType : uint8
@@ -121,6 +122,8 @@ struct PROJECTEGYPT_API FEnemyAbility
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Sky Laser", meta = (EditCondition = "AbilityType == EEnemyAbilityType::SkyLaser"))
 	TObjectPtr<UNiagaraSystem> LaserEffect;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Audio")
+	TObjectPtr<USoundBase> CastSound;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability|Sky Laser", meta = (ClampMin = "0.0", ClampMax = "1.0", EditCondition = "AbilityType == EEnemyAbilityType::SkyLaser"))
 	float LaserCameraShakeScale = 0.45f;
