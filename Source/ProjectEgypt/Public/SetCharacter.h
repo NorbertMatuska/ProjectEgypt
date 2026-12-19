@@ -44,6 +44,7 @@ public:
 	virtual float TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 	bool CanStartStaffAttack() const;
 	void PrepareForStaffAttack();
+	void PrepareForLeapAbility();
 	void BeginGuardMovement();
 	void EndGuardMovement();
 	void RefreshMovementFacing();
@@ -53,6 +54,7 @@ public:
 	UStaticMeshComponent* GetStaffMesh() const { return Staff; }
 	UPlayerManaComponent* GetManaComponent() const { return ManaComponent; }
 	UStaffCombatComponent* GetStaffCombat() const { return StaffCombat; }
+	UPlayerAbilityComponent* GetAbilityComponent() const { return PlayerAbilityComponent; }
 
 	UFUNCTION(BlueprintCallable, Category = "Death")
 	void Die();
@@ -181,6 +183,10 @@ protected:
 	TObjectPtr<UInputAction> ExecuteAction;
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	TObjectPtr<UInputAction> FireballAction;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input")
+	TObjectPtr<UInputAction> AbsorbAction;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input")
+	TObjectPtr<UInputAction> CycleAbilityAction;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	TObjectPtr<UInputAction> LockOnAction;
@@ -374,6 +380,9 @@ private:
 	void HealPressed();
 	void ExecutePressed();
 	void FireballPressed();
+	void AbsorbPressed();
+	void AbsorbReleased();
+	void CycleAbilityPressed();
 
 	float WalkSpeedBeforeSprint = 0.f;
 	float WalkSpeedBeforeGuard = 0.f;

@@ -24,6 +24,7 @@
 #include "GameFramework/RootMotionSource.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "InputActionValue.h"
+#include "InputAction.h"
 #include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
@@ -43,6 +44,10 @@
 
 ASetCharacter::ASetCharacter()
 {
+	static ConstructorHelpers::FObjectFinder<UInputAction> AbsorbInput(TEXT("/Game/Player/Abilities/IA_Absorb"));
+	AbsorbAction = AbsorbInput.Object;
+	static ConstructorHelpers::FObjectFinder<UInputAction> CycleInput(TEXT("/Game/Player/Abilities/IA_CycleAbilities"));
+	CycleAbilityAction = CycleInput.Object;
 	static ConstructorHelpers::FClassFinder<AGlyphDrawActor> DeathRune(TEXT("/Game/efekty/NS_Glyphs/BP_DeathGlyph"));
 	if (DeathRune.Succeeded()) DeathGlyphClass = DeathRune.Class;
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> DeathBlack(TEXT("/Game/efekty/NS_Glyphs/M_DeathBackdrop"));
@@ -186,7 +191,8 @@ void ASetCharacter::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
 
 FText ASetCharacter::GetAbilityKeyText(EPlayerAbilityType Type) const
 {
-	const UInputAction* Action = Type == EPlayerAbilityType::Fireball ? FireballAction : Type == EPlayerAbilityType::Execute ? ExecuteAction : HealAction;
+	const UInputAction* Action = UPlayerAbilityComponent::IsOffensiveAbility(Type) ? FireballAction :
+		Type == EPlayerAbilityType::Absorb ? AbsorbAction : Type == EPlayerAbilityType::Execute ? ExecuteAction : HealAction;
 	const APlayerController* PC = Cast<APlayerController>(GetController());
 	const ULocalPlayer* LocalPlayer = PC ? PC->GetLocalPlayer() : nullptr;
 	const UEnhancedInputLocalPlayerSubsystem* Input = LocalPlayer ? LocalPlayer->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
@@ -231,6 +237,7 @@ float ASetCharacter::TakeDamage(float DamageAmount, const FDamageEvent& DamageEv
 	const float AppliedDamage = Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
 	if (HealthComponent->GetResourceValue() < HealthBeforeHit)
 	{
+		if (PlayerAbilityComponent->IsAbsorbing()) PlayerAbilityComponent->InterruptCurrentAbility();
 		if (DamageEvent.DamageTypeClass && DamageEvent.DamageTypeClass->IsChildOf(UPoisonDamageType::StaticClass()))
 		{
 			// poison gives feedback without locking movement in a hit reaction
@@ -462,6 +469,13 @@ void ASetCharacter::PrepareForStaffAttack()
 	StopJumping();
 }
 
+void ASetCharacter::PrepareForLeapAbility()
+{
+	PrepareForStaffAttack();
+	EndDodge();
+	DodgeInvulnerableUntil = 0.f;
+}
+
 void ASetCharacter::BeginGuardMovement()
 {
 	if (bGuardMovementActive)
@@ -610,6 +624,13 @@ void ASetCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCompon
 	{
 		EnhancedInput->BindAction(FireballAction, ETriggerEvent::Started, this, &ASetCharacter::FireballPressed);
 	}
+	if (AbsorbAction)
+	{
+		EnhancedInput->BindAction(AbsorbAction, ETriggerEvent::Started, this, &ASetCharacter::AbsorbPressed);
+		EnhancedInput->BindAction(AbsorbAction, ETriggerEvent::Completed, this, &ASetCharacter::AbsorbReleased);
+		EnhancedInput->BindAction(AbsorbAction, ETriggerEvent::Canceled, this, &ASetCharacter::AbsorbReleased);
+	}
+	if (CycleAbilityAction) EnhancedInput->BindAction(CycleAbilityAction, ETriggerEvent::Started, this, &ASetCharacter::CycleAbilityPressed);
 
 #ifdef DEV_ONLY_KEY_BINDINGS_AVAILABLE
 	if (bEnableDeathTest)
@@ -1281,8 +1302,11 @@ FPlayerPersistentState ASetCharacter::CapturePersistentState() const
 
 //this applies current state of the player such as his mana, health etc.
 void ASetCharacter::ApplyPersistentState(const FPlayerPersistentState& State) {
-	HealthComponent->SetResourceValue(State.Health);
-	ManaComponent->SetResourceValue(State.Mana);
+	if(!State.bResetVitals)
+	{
+		HealthComponent->SetResourceValue(State.Health);
+		ManaComponent->SetResourceValue(State.Mana);
+	}
 	PlayerAbilityComponent->ReadState(State);
 	if (State.bHasTransform)
 	{
@@ -1307,5 +1331,20 @@ void ASetCharacter::ExecutePressed()
 
 void ASetCharacter::FireballPressed()
 {
-	PlayerAbilityComponent->TryActivateAbility(EPlayerAbilityType::Fireball);
+	PlayerAbilityComponent->TryActivateSelectedAbility();
+}
+
+void ASetCharacter::AbsorbPressed()
+{
+	PlayerAbilityComponent->TryActivateAbility(EPlayerAbilityType::Absorb);
+}
+
+void ASetCharacter::AbsorbReleased()
+{
+	PlayerAbilityComponent->ReleaseAbsorption();
+}
+
+void ASetCharacter::CycleAbilityPressed()
+{
+	PlayerAbilityComponent->CycleOffensiveAbility();
 }

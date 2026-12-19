@@ -4,6 +4,7 @@
 #include "GameFramework/Character.h"
 #include "Components/WidgetComponent.h"
 #include "AI/EnemyAbility.h"
+#include "PlayerAbility.h"
 #include "Engine/TimerHandle.h"
 #include "EnemyCharacter.generated.h"
 
@@ -12,6 +13,9 @@ class UHealthComponent;
 class UAnimSequence;
 class UJumpAnimationComponent;
 class ASkyLaserAttack;
+class ASetCharacter;
+class UNiagaraSystem;
+class AAbilityRemnant;
 
 //Base class for enemy
 UCLASS()
@@ -33,6 +37,7 @@ public:
 	float GetHitReactionDuration() const { return FMath::Max(0.05f, HitReactionDuration); }
 	float GetPerfectParryStaggerDuration() const { return FMath::Max(0.05f, PerfectParryStaggerDuration); }
 	void ReactToPerfectParry();
+	void RefreshAbilityRemnant(ASetCharacter* Player);
 
 	UFUNCTION(BlueprintPure, Category = "AI|Combat")
 	bool IsAttackMirrored() const { return bMirrorAttack; }
@@ -120,10 +125,21 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "AI|Combat")
 	TArray<FEnemyAbility> Abilities;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "AI|Absorption")
+	EPlayerAbilityType AbsorbableAbility = EPlayerAbilityType::None;
+
+	UPROPERTY(EditDefaultsOnly, Category = "AI|Leap")
+	TObjectPtr<UNiagaraSystem> LeapLandingDustEffect;
+	UPROPERTY(EditDefaultsOnly, Category = "AI|Leap", meta = (ClampMin = "1.0"))
+	float LeapLandingDustRadiusMultiplier = 1.1f;
+
 private:
 	void ApplyLeapImpact(const FEnemyAbility& Ability);
 	void StopHitReactionAnimation();
 	void CancelSkyLaser();
+	void DropAbilityRemnant();
+	TWeakObjectPtr<ASetCharacter> LastPlayerAttacker;
+	TWeakObjectPtr<AAbilityRemnant> DroppedAbilityRemnant;
 
 	UPROPERTY(Transient)
 	TObjectPtr<ASkyLaserAttack> SkyLaser;

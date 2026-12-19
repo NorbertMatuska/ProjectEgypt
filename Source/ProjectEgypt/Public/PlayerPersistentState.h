@@ -23,6 +23,9 @@ struct FPlayerPersistentState
 	TSet<EPlayerAbilityType> UnlockedAbilities;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Player State")
+	EPlayerAbilityType SelectedOffensiveAbility = EPlayerAbilityType::Fireball;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Player State")
 	FSoftObjectPath Level;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Player State")
@@ -30,5 +33,8 @@ struct FPlayerPersistentState
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Player State")
 	bool bHasTransform = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Player State")
+	bool bResetVitals = false;
 
 };

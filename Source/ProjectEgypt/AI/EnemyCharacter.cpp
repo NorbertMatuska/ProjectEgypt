@@ -18,6 +18,10 @@
 #include "TimerManager.h"
 #include "EngineUtils.h"
 #include "AI/SkyLaserAttack.h"
+#include "AbilityRemnant.h"
+#include "PlayerAbilityComponent.h"
+#include "NiagaraSystem.h"
+#include "NiagaraFunctionLibrary.h"
 
 
 namespace
@@ -34,6 +38,8 @@ namespace
 
 AEnemyCharacter::AEnemyCharacter()
 {
+	static ConstructorHelpers::FObjectFinder<UNiagaraSystem> LandingDust(TEXT("/Game/efekty/Prach/NS_LeapLandingDust"));
+	LeapLandingDustEffect = LandingDust.Object;
 	AIControllerClass = AEnemyAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	HealthComponent = CreateDefaultSubobject<UHealthComponent>(TEXT("HealthComponent"));
@@ -117,6 +123,11 @@ float AEnemyCharacter::TakeDamage(float DamageAmount, const FDamageEvent& Damage
 		return 0.f;
 	}
 	const float HealthBeforeHit = HealthComponent->GetResourceValue();
+	AActor* InstigatorPawn = EventInstigator ? EventInstigator->GetPawn() : nullptr;
+	ASetCharacter* PlayerAttacker = Cast<ASetCharacter>(InstigatorPawn);
+	if (!PlayerAttacker && DamageCauser) PlayerAttacker = Cast<ASetCharacter>(DamageCauser->GetInstigator());
+	if (!PlayerAttacker) PlayerAttacker = Cast<ASetCharacter>(DamageCauser);
+	if (PlayerAttacker) LastPlayerAttacker = PlayerAttacker;
 	const float AppliedDamage = Super::TakeDamage(DamageAmount, DamageEvent, EventInstigator, DamageCauser);
 	if (!bIsDead && HealthComponent->GetResourceValue() < HealthBeforeHit)
 	{
@@ -148,6 +159,7 @@ void AEnemyCharacter::Die()
 		return;
 	}
 	bIsDead = true;
+	DropAbilityRemnant();
 	CancelSkyLaser();
 	GetWorldTimerManager().ClearTimer(HitReactionAnimationTimer);
 	HitReactionMontage = nullptr;
@@ -174,6 +186,34 @@ void AEnemyCharacter::Die()
 	}
 }
 
+void AEnemyCharacter::DropAbilityRemnant()
+{
+	if (DroppedAbilityRemnant.IsValid()) return;
+	ASetCharacter* Player = LastPlayerAttacker.Get();
+	if (!IsValid(Player) || Player->IsDead() || !Player->GetAbilityComponent() ||
+		!UPlayerAbilityComponent::IsOffensiveAbility(AbsorbableAbility) || Player->GetAbilityComponent()->IsAbilityUnlocked(AbsorbableAbility)) return;
+	FVector Feet = GetCombatTargetLocation();
+	FHitResult Floor;
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(AbilityRemnantFloor), false, this);
+	Query.AddIgnoredActor(Player);
+	if (GetWorld()->LineTraceSingleByChannel(Floor, Feet + FVector(0, 0, 150), Feet - FVector(0, 0, 2000), ECC_Visibility, Query)) Feet = Floor.ImpactPoint;
+	const FVector Position = Feet + FVector(0, 0, 55.f);
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	if (AAbilityRemnant* Remnant = GetWorld()->SpawnActor<AAbilityRemnant>(Position, FRotator::ZeroRotator, Params))
+	{
+		DroppedAbilityRemnant = Remnant;
+		Remnant->Initialize(AbsorbableAbility);
+	}
+}
+
+void AEnemyCharacter::RefreshAbilityRemnant(ASetCharacter* Player)
+{
+	if (!bIsDead || !IsValid(Player)) return;
+	LastPlayerAttacker = Player;
+	DropAbilityRemnant();
+}
+
 void AEnemyCharacter::OnAbilityStarted_Implementation(const FEnemyAbility& Ability)
 {
 	StopHitReactionAnimation();
@@ -189,6 +229,7 @@ void AEnemyCharacter::OnAbilityStarted_Implementation(const FEnemyAbility& Abili
 	}
 	if (Ability.AbilityType == EEnemyAbilityType::LeapSlam)
 	{
+		if (Ability.CastSound) UGameplayStatics::PlaySoundAtLocation(this, Ability.CastSound, GetActorLocation());
 		StopAnimMontage();
 		return;
 	}
@@ -199,7 +240,11 @@ void AEnemyCharacter::OnAbilityHit_Implementation(const FEnemyAbility& Ability)
 {
 	if (Ability.AbilityType == EEnemyAbilityType::SkyLaser)
 	{
-		if (IsValid(SkyLaser) && !bIsDead) SkyLaser->Fire();
+		if (IsValid(SkyLaser) && !bIsDead)
+		{
+			SkyLaser->Fire();
+			SkyLaser = nullptr;
+		}
 		return;
 	}
 	if (Ability.AbilityType == EEnemyAbilityType::LeapSlam)
@@ -239,6 +284,12 @@ void AEnemyCharacter::ApplyLeapImpact(const FEnemyAbility& Ability)
 		return;
 	}
 	const FVector Origin = GetActorLocation() - FVector(0.f, 0.f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	if (LeapLandingDustEffect)
+	{
+		// match the player burst without inheriting the warrior's mesh or capsule scale
+		const float Scale = FMath::Max(1.f, Ability.ImpactRadius) * FMath::Max(1.f, LeapLandingDustRadiusMultiplier) / 310.f;
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, LeapLandingDustEffect, Origin + FVector(0, 0, 3), FRotator::ZeroRotator, FVector(Scale));
+	}
 	for (TActorIterator<ASetCharacter> It(GetWorld()); It; ++It)
 	{
 		ASetCharacter* Player = *It;

@@ -11,7 +11,11 @@ enum class EPlayerAbilityType : uint8
 	None,
 	Heal,
 	Execute,
-	Fireball
+	Fireball,
+	JumpSlam,
+	SkyLaser,
+	PoisonSpit,
+	Absorb
 };
 
 USTRUCT(BlueprintType)
