@@ -1,6 +1,7 @@
 #include "AI/SnakeSpitProjectile.h"
 #include "AI/SnakeBoss.h"
 #include "SetCharacter.h"
+#include "PlayerAbilityComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -93,6 +94,10 @@ void ASnakeSpitProjectile::EndPlay(const EEndPlayReason::Type Reason)
 
 void ASnakeSpitProjectile::Launch(const FVector& Velocity, const FSnakeSpitSettings& Settings, bool bLeavePuddle, UMaterialInterface* Material, UNiagaraSystem* ImpactEffect, bool bVisualOnly)
 {
+	for (TActorIterator<ACharacter> It(GetWorld()); It; ++It)
+	{
+		if (!IsHostileTarget(*It)) Collision->IgnoreActorWhenMoving(*It, true);
+	}
 	SpitSettings = Settings;
 	bCreatesPuddle = bLeavePuddle;
 	ImpactVFX = ImpactEffect;
@@ -183,16 +188,21 @@ void ASnakeSpitProjectile::FinishWarning()
 
 void ASnakeSpitProjectile::HandleHit(UPrimitiveComponent*, AActor* OtherActor, UPrimitiveComponent*, FVector, const FHitResult& Hit)
 {
-	if (OtherActor != GetOwner()) Impact(Hit.ImpactPoint, Hit.ImpactNormal, Hit.GetComponent(), Hit.BoneName);
+	if (OtherActor == GetOwner() || bHasImpacted) return;
+	if (Cast<ACharacter>(OtherActor) && !IsHostileTarget(OtherActor)) return;
+	if (const ASetCharacter* Player = Cast<ASetCharacter>(OtherActor); Player && Player->IsDodging()) return;
+	if (IsHostileTarget(OtherActor)) UGameplayStatics::ApplyDamage(OtherActor, FMath::Max(0.f, SpitSettings.Damage), GetInstigatorController(), this, nullptr);
+	Impact(Hit.ImpactPoint, Hit.ImpactNormal, Hit.GetComponent(), Hit.BoneName);
 }
 
 void ASnakeSpitProjectile::HandleOverlap(UPrimitiveComponent*, AActor* OtherActor, UPrimitiveComponent*, int32, bool, const FHitResult&)
 {
-	ASetCharacter* Player = Cast<ASetCharacter>(OtherActor);
-	if (bHasImpacted || !Player || Player->IsDead() || Player->IsDodging()) return;
+	ACharacter* Target = Cast<ACharacter>(OtherActor);
+	if (bHasImpacted || !Target || !IsHostileTarget(Target)) return;
+	if (const ASetCharacter* Player = Cast<ASetCharacter>(Target); Player && Player->IsDodging()) return;
 	// generic damage bypasses guard; the projectile has to be dodged
-	UGameplayStatics::ApplyDamage(Player, FMath::Max(0.f, SpitSettings.Damage), GetInstigatorController(), this, nullptr);
-	const UCapsuleComponent* Capsule = Player->GetCapsuleComponent();
+	UGameplayStatics::ApplyDamage(Target, FMath::Max(0.f, SpitSettings.Damage), GetInstigatorController(), this, nullptr);
+	const UCapsuleComponent* Capsule = Target->GetCapsuleComponent();
 	const FVector Axis = Capsule->GetUpVector();
 	const float Radius = Capsule->GetScaledCapsuleRadius();
 	const float HalfSegment = FMath::Max(0.f, Capsule->GetScaledCapsuleHalfHeight() - Radius);
@@ -201,7 +211,7 @@ void ASnakeSpitProjectile::HandleOverlap(UPrimitiveComponent*, AActor* OtherActo
 	FVector Normal = (GetActorLocation() - Closest).GetSafeNormal();
 	if (Normal.IsNearlyZero()) Normal = -GetActorForwardVector();
 	const FVector Location = Closest + Normal * Radius;
-	USkeletalMeshComponent* Mesh = Player->GetMesh();
+	USkeletalMeshComponent* Mesh = Target->GetMesh();
 	Impact(Location, Normal, Mesh, Mesh ? Mesh->FindClosestBone(Location) : NAME_None);
 }
 
@@ -248,6 +258,7 @@ void ASnakeSpitProjectile::Impact(const FVector& Location, const FVector& Normal
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(SnakePuddleFloor), false, this);
 	Params.AddIgnoredActor(GetOwner());
 	Params.AddIgnoredActor(UGameplayStatics::GetPlayerPawn(this, 0));
+	if (Surface && Cast<ACharacter>(Surface->GetOwner())) Params.AddIgnoredActor(Surface->GetOwner());
 	if (!GetWorld()->LineTraceSingleByChannel(Floor, Location + FVector(0, 0, 150), Location - FVector(0, 0, 1200), ECC_Visibility, Params) || Floor.ImpactNormal.Z < 0.6f)
 	{
 		Destroy();
@@ -277,6 +288,15 @@ void ASnakeSpitProjectile::Impact(const FVector& Location, const FVector& Normal
 
 void ASnakeSpitProjectile::DamagePuddle()
 {
+	if (ASetCharacter* SourcePlayer = Cast<ASetCharacter>(GetOwner()))
+	{
+		if (SourcePlayer->IsDead()) { Destroy(); return; }
+		for (TActorIterator<AEnemyCharacter> It(GetWorld()); It; ++It)
+		{
+			if (ContainsEnemy(*It)) SourcePlayer->GetAbilityComponent()->ApplyPoisonPuddleDamage(*It, SpitSettings.TickDamage, SpitSettings.MaxTickDamage, SpitSettings.TickInterval);
+		}
+		return;
+	}
 	ASnakeBoss* Boss = Cast<ASnakeBoss>(GetOwner());
 	if (!Boss || Boss->IsDead())
 	{
@@ -299,4 +319,24 @@ bool ASnakeSpitProjectile::ContainsPlayer(const ASetCharacter* Player) const
 	if (!IsValid(Player) || Player->IsDead() || !bHasImpacted || !bCreatesPuddle || IsActorBeingDestroyed()) return false;
 	const FVector Feet = Player->GetActorLocation() - FVector(0, 0, Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
 	return FVector::DistSquared2D(Feet, GroundPoint) <= FMath::Square(SpitSettings.Radius) && FMath::Abs(Feet.Z - GroundPoint.Z) < 40.f;
+}
+
+bool ASnakeSpitProjectile::IsHostileTarget(const AActor* Target) const
+{
+	if (Cast<ASetCharacter>(GetOwner()))
+	{
+		const AEnemyCharacter* Enemy = Cast<AEnemyCharacter>(Target);
+		return Enemy && !Enemy->IsDead();
+	}
+	const ASetCharacter* Player = Cast<ASetCharacter>(Target);
+	return Player && !Player->IsDead();
+}
+
+bool ASnakeSpitProjectile::ContainsEnemy(const AEnemyCharacter* Enemy) const
+{
+	if (!IsValid(Enemy) || Enemy->IsDead() || !bHasImpacted || !bCreatesPuddle || IsActorBeingDestroyed()) return false;
+	const float HalfHeight = Enemy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const FVector Location = Enemy->GetCombatTargetLocation();
+	return FVector::DistSquared2D(Location, GroundPoint) <= FMath::Square(SpitSettings.Radius) &&
+		Enemy->GetActorLocation().Z - HalfHeight < GroundPoint.Z + 40.f && Enemy->GetActorLocation().Z + HalfHeight > GroundPoint.Z - 40.f;
 }

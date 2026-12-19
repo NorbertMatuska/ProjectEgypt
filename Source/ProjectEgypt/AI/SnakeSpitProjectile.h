@@ -13,6 +13,7 @@ class UNiagaraSystem;
 class UNiagaraComponent;
 class USceneComponent;
 class ASetCharacter;
+class AEnemyCharacter;
 
 USTRUCT(BlueprintType)
 struct FSnakeSpitSettings
@@ -39,6 +40,7 @@ public:
 	void Launch(const FVector& Velocity, const FSnakeSpitSettings& Settings, bool bLeavePuddle, UMaterialInterface* Material, UNiagaraSystem* ImpactEffect, bool bVisualOnly = false);
 	void WarnPuddle(const FVector& Location, const FSnakeSpitSettings& Settings, float Delay, UMaterialInterface* Material, UNiagaraSystem* ImpactEffect);
 	bool ContainsPlayer(const ASetCharacter* Player) const;
+	bool ContainsEnemy(const AEnemyCharacter* Enemy) const;
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -55,6 +57,7 @@ private:
 	void FinishWarning();
 	void DamagePuddle();
 	void StopFlightEffects(bool bFinishTrail);
+	bool IsHostileTarget(const AActor* Target) const;
 	FSnakeSpitSettings SpitSettings;
 	UPROPERTY(Transient) TObjectPtr<UNiagaraSystem> ImpactVFX;
 	UPROPERTY(Transient) TObjectPtr<UNiagaraSystem> TrailVFX;

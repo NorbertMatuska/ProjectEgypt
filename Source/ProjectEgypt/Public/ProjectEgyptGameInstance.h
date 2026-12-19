@@ -21,6 +21,7 @@ public:
 
 	void Autosave();
 	void SavePlayer(ASetCharacter* Player);
+	void SaveAbilityProgress(ASetCharacter* Player, bool bReplaceUnlockedAbilities = false);
 
 	UProjectEgyptSaveGame* GetLastSave() const;	
 
@@ -37,6 +38,12 @@ protected:
 	virtual void Init() override;
 
 private:
+	void QueueSave(UProjectEgyptSaveGame* Save);
+	void HandleSaveCompleted(const FString& Slot, int32 UserIndex, bool bSuccess);
+	void FinishNewGame();
+	UPROPERTY() TObjectPtr<UProjectEgyptSaveGame> ActiveSave;
+	UPROPERTY() TObjectPtr<UProjectEgyptSaveGame> PendingSave;
+	bool bNewGamePending = false;
 	bool bHasPlayerState = false;
 	UPROPERTY()
 	FPlayerPersistentState StoredPlayerState;

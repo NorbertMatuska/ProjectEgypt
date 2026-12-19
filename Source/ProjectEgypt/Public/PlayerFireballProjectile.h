@@ -10,6 +10,7 @@ class UProjectileMovementComponent;
 class UNiagaraComponent;
 class UNiagaraSystem;
 class UCameraShakeBase;
+class AEnemyCharacter;
 
 UCLASS()
 class PROJECTEGYPT_API APlayerFireballProjectile : public AActor
@@ -27,11 +28,13 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Effects") TObjectPtr<UNiagaraSystem> ImpactEffect;
 	UPROPERTY(EditDefaultsOnly, Category = "Effects") TObjectPtr<UNiagaraSystem> TrailSystem;
 	UPROPERTY(EditDefaultsOnly, Category = "Effects") TSubclassOf<UCameraShakeBase> ImpactCameraShake;
+	UPROPERTY(EditDefaultsOnly, Category = "Damage", meta = (ClampMin = "0", Units = "cm")) float ExplosionRadius = 200.f;
 private:
 	TWeakObjectPtr<UNiagaraComponent> ActiveTrail;
 	UFUNCTION() void HandleHit(UPrimitiveComponent* HitComponent, AActor* OtherActor, UPrimitiveComponent* OtherComponent, FVector NormalImpulse, const FHitResult& Hit);
 	UFUNCTION() void HandleOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComponent, int32 OtherBodyIndex, bool bFromSweep, const FHitResult& Hit);
-	void Impact(AActor* OtherActor, const FVector& Location);
+	void Impact(AActor* OtherActor, const FVector& Location, const FVector& Normal = FVector::ZeroVector);
+	void ApplyExplosionDamage(AEnemyCharacter* HitEnemy, const FVector& Location);
 	float ImpactDamage = 0.f;
 	bool bImpacted = false;
 };

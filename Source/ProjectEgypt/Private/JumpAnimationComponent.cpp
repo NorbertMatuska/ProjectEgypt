@@ -112,6 +112,11 @@ void UJumpAnimationComponent::TickComponent(float DeltaTime, ELevelTick TickType
 		{
 			PlayAnimation(FallAnimation, EPhase::Falling);
 		}
+		else if (CurrentPhase == EPhase::Falling && Movement->Velocity.Z > 50.f)
+		{
+			// an airborne launch starts a new ascent rather than holding the falling pose
+			PlayAnimation(JumpAnimation, EPhase::Takeoff);
+		}
 	}
 	else if (bWasAirborne)
 	{
