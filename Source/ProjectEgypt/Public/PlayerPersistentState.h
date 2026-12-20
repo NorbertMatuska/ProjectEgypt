@@ -37,4 +37,7 @@ struct FPlayerPersistentState
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Player State")
 	bool bResetVitals = false;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Player State")
+	bool bArriveAtPortal = false;
+
 };

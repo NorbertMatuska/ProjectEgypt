@@ -3,6 +3,9 @@
 #include "SetCharacter.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Camera/PlayerCameraManager.h"
+#include "GameFramework/PlayerController.h"
+#include "TimerManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "ProjectEgyptGameInstance.h"
 
@@ -16,6 +19,8 @@ ALevelPortal::ALevelPortal()
 	RootComponent = PortalMesh;
 	TriggerBox->SetupAttachment(PortalMesh);
 	TriggerBox->SetCollisionProfileName(TEXT("Trigger"));
+	ArrivalPoint = CreateDefaultSubobject<UArrowComponent>(TEXT("ArrivalPoint"));
+	ArrivalPoint->SetupAttachment(PortalMesh);
 }
 
 // Called when the game starts or when spawned
@@ -32,7 +37,7 @@ void ALevelPortal::OnTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponen
 	if (bIsTransitioning) return;
 
 	ASetCharacter* Player = Cast<ASetCharacter>(OtherActor);
-	if (!Player) return;
+	if (!Player || Player->IsDead()) return;
 	
 	if (TargetLevel.IsNull())
 	{
@@ -41,10 +46,31 @@ void ALevelPortal::OnTriggerBeginOverlap(UPrimitiveComponent* OverlappedComponen
 	}
 
 	bIsTransitioning = true;
-	UProjectEgyptGameInstance* GameInstance = GetGameInstance<UProjectEgyptGameInstance>();
-	if (GameInstance) 
+	TravellingPlayer = Player;
+
+	// the player must not die or walk away while the screen fades
+	Player->SetCanBeDamaged(false);
+	Player->DisableInput(Cast<APlayerController>(Player->GetController()));
+
+	const float FadeTime = FMath::Max(0.05f, FadeOutTime);
+	if (APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0))
 	{
-		GameInstance->StorePlayerState(Player->CapturePersistentState());
+		// hold the black screen until the new level replaces this one
+		Camera->StartCameraFade(0.f, 1.f, FadeTime, FLinearColor::Black, true, true);
+	}
+
+	GetWorldTimerManager().SetTimer(FadeTimerHandle, this, &ALevelPortal::OpenTargetLevel, FadeTime + 0.1f, false);
+}
+
+void ALevelPortal::OpenTargetLevel()
+{
+	ASetCharacter* Player = TravellingPlayer.Get();
+	UProjectEgyptGameInstance* GameInstance = GetGameInstance<UProjectEgyptGameInstance>();
+	if (GameInstance && Player)
+	{
+		FPlayerPersistentState State = Player->CapturePersistentState();
+		State.bArriveAtPortal = true;
+		GameInstance->StorePlayerState(State);
 	}
 
 	UGameplayStatics::OpenLevelBySoftObjectPtr(this, TargetLevel);

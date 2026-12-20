@@ -142,6 +142,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "Combat|Poison Feedback")
 	FLinearColor PoisonFlashColor = FLinearColor(0.05f, 0.65f, 0.02f);
 
+	// fade from black whenever a level starts
+	UPROPERTY(EditDefaultsOnly, Category = "Level Transition", meta = (ClampMin = "0.01", Units = "s"))
+	float LevelFadeInTime = 1.5f;
+
 	UPROPERTY(EditDefaultsOnly, Category = "Combat|Execute Camera", meta = (ClampMin = "0", ClampMax = "60"))
 	float ExecuteCameraZoomAmount = 24.f;
 	UPROPERTY(EditDefaultsOnly, Category = "Combat|Execute Camera", meta = (ClampMin = "0.01", Units = "s"))
