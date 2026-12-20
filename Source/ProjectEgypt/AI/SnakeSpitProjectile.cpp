@@ -57,6 +57,8 @@ ASnakeSpitProjectile::ASnakeSpitProjectile()
 	PuddleEffect->SetupAttachment(Collision);
 	PuddleEffect->SetAbsolute(false, false, true);
 	PuddleEffect->SetAutoActivate(false);
+	static ConstructorHelpers::FObjectFinder<USoundWave> ImpactSound(TEXT("/Game/Sound/Sound_PlayerSpell_Poison_Hit.Sound_PlayerSpell_Poison_Hit"));
+	SoundImpact = ImpactSound.Object;
 }
 
 void ASnakeSpitProjectile::SetFlightEffects(UNiagaraSystem* Head, UNiagaraSystem* Trail, const FVector& HeadScale)
@@ -249,6 +251,7 @@ void ASnakeSpitProjectile::Impact(const FVector& Location, const FVector& Normal
 		}
 	}
 	if (ASnakeBoss* Boss = Cast<ASnakeBoss>(GetOwner()); IsValid(Boss)) Boss->NotifySpitResolved(this);
+	UGameplayStatics::PlaySoundAtLocation(this, SoundImpact, Location, 1.0f, 1.0f);
 	if (!bCreatesPuddle)
 	{
 		Destroy();

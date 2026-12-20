@@ -42,6 +42,8 @@ ASkyLaserAttack::ASkyLaserAttack()
 	CastCameraShake = CastShake.Class;
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Scorch(TEXT("/Game/efekty/NS_SkyLaser/M_SkyLaserScorch.M_SkyLaserScorch"));
 	ScorchMaterial = Scorch.Object;
+	static ConstructorHelpers::FObjectFinder<USoundWave> LaserSound(TEXT("/Game/Sound/Sound_PlayerSpell_Laser.Sound_PlayerSpell_Laser"));
+	SoundSpellLaser = LaserSound.Object;
 }
 
 bool ASkyLaserAttack::StartWarning(AEnemyCharacter* Caster, AActor* Target, const FEnemyAbility& Ability)
@@ -196,6 +198,7 @@ void ASkyLaserAttack::Fire()
 	SetActorTickEnabled(true);
 	SetLifeSpan(Duration);
 	ApplyBeamDamage();
+	UGameplayStatics::PlaySoundAtLocation(this, SoundSpellLaser, GetActorLocation(), 1.0f, 1.0f);
 }
 
 void ASkyLaserAttack::ApplyBeamDamage()

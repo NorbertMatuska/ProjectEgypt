@@ -10,6 +10,8 @@
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "TimerManager.h"
+#include "Components/AudioComponent.h"
+#include "Kismet/GameplayStatics.h"
 
 bool UPlayerAbilityComponent::IsOffensiveAbility(EPlayerAbilityType Type)
 {
@@ -132,7 +134,10 @@ void UPlayerAbilityComponent::ResetAbsorbedAbilities()
 void UPlayerAbilityComponent::FinishAbsorption()
 {
 	AAbilityRemnant* Remnant = Cast<AAbilityRemnant>(AbilityTarget.Get());
-	if (CanReachRemnant(Remnant)) Remnant->Claim(PlayerCharacter);
+	if (CanReachRemnant(Remnant)) {
+		Remnant->Claim(PlayerCharacter);
+		UGameplayStatics::PlaySoundAtLocation(this, SoundSpellAbsorb, PlayerCharacter->GetActorLocation(), 1.0f, 1.0f);
+	}
 }
 
 void UPlayerAbilityComponent::StartAbsorptionEffect()

@@ -22,6 +22,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "HAL/IConsoleManager.h"
 #include "PlayerPersistentState.h"
+#include "Components/AudioComponent.h"
 #include "ProjectEgyptGameInstance.h"
 #include "ProjectEgyptSaveGame.h"
 #include "AbilityRemnant.h"
@@ -283,6 +284,8 @@ void UPlayerAbilityComponent::TryActivateAbility(EPlayerAbilityType Type)
 
 	CurrentAbility = Type;
 
+	CurrentCastSound = UGameplayStatics::SpawnSoundAttached(Ability->CastSound, PlayerCharacter->FindComponentByClass<USceneComponent>());
+
 	AbilityTarget = Type == EPlayerAbilityType::Absorb ? static_cast<AActor*>(FindNearbyRemnant()) : PlayerCharacter->GetLockOnTarget();
 	if (Type == EPlayerAbilityType::Absorb && !AbilityTarget.IsValid()) { CancelCurrentAbility(); return; }
 	if (Type == EPlayerAbilityType::Absorb)
@@ -295,8 +298,6 @@ void UPlayerAbilityComponent::TryActivateAbility(EPlayerAbilityType Type)
 	{
 		PlayerCharacter->BeginExecuteCamera();
 		StartExecuteGlyph(Ability->CastDuration);
-		// cast feedback also plays on practice targets without health
-		UGameplayStatics::PlaySoundAtLocation(this, SoundSpellExecute, PlayerCharacter->GetActorLocation(), 1.0f, 1.0f);
 		StartExecuteSlowdown();
 	}
 	if ((Type == EPlayerAbilityType::Heal || Type == EPlayerAbilityType::SkyLaser) && Ability->CastDuration > 0.f)
@@ -518,6 +519,10 @@ void UPlayerAbilityComponent::CancelCurrentAbility()
 	AbilityTarget = nullptr;
 	if (CurrentAbilityType == EPlayerAbilityType::None) return;
 	OnAbilityEnded.Broadcast(CurrentAbilityType, true);
+	if (IsValid(CurrentCastSound)) {
+		CurrentCastSound->Stop();
+	}
+	UGameplayStatics::PlaySoundAtLocation(this, SoundCastInterrupted, PlayerCharacter->GetActorLocation(), 1.0f, 1.0f);
 }
 
 void UPlayerAbilityComponent::InterruptCurrentAbility() 
@@ -700,6 +705,7 @@ void UPlayerAbilityComponent::ApplyAbilityEffectExecute()
 	float TargetHealth = TargetHealthComponent->GetResourceValue();
 	if (TargetHealth <= 0) return;
 	UGameplayStatics::ApplyDamage(Target, TargetHealth, PlayerCharacter->GetController(), PlayerCharacter, UDamageType::StaticClass());
+	UGameplayStatics::PlaySoundAtLocation(this, SoundSpellExecute, PlayerCharacter->GetActorLocation(), 1.0f, 1.0f);
 }
 
 void UPlayerAbilityComponent::ApplyAbilityEffectFireball()
