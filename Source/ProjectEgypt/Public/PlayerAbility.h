@@ -52,4 +52,7 @@ struct FPlayerAbility
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability")
 	TObjectPtr<UAnimSequenceBase> CastAnimation;
 
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Ability")
+	TObjectPtr<USoundBase> CastSound;
+
 };

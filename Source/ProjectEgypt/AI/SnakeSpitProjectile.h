@@ -61,6 +61,8 @@ private:
 	FSnakeSpitSettings SpitSettings;
 	UPROPERTY(Transient) TObjectPtr<UNiagaraSystem> ImpactVFX;
 	UPROPERTY(Transient) TObjectPtr<UNiagaraSystem> TrailVFX;
+	UPROPERTY(EditAnywhere, meta = (AllowPrivateAccess = "true"))
+	USoundBase* SoundImpact;
 	TWeakObjectPtr<UNiagaraComponent> ActiveTrail;
 	FTimerHandle PuddleTimer;
 	FTimerHandle WarningTimer;

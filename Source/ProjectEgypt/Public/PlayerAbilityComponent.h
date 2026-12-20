@@ -300,5 +300,15 @@ private:
 	USoundBase* SoundSpellExecute;
 	UPROPERTY(EditAnywhere, meta = (AllowPrivateAccess = "true"))
 	USoundBase* SoundSpellFireball;
+	UPROPERTY(EditAnywhere, meta = (AllowPrivateAccess = "true"))
+	USoundBase* SoundSpellAbsorb;
+	UPROPERTY(EditAnywhere, meta = (AllowPrivateAccess = "true"))
+	USoundBase* SoundSpellSlam;
+	UPROPERTY(EditAnywhere, meta = (AllowPrivateAccess = "true"))
+	USoundBase* SoundSpellPoison;
+	UPROPERTY(EditAnywhere, meta = (AllowPrivateAccess = "true"))
+	USoundBase* SoundCastInterrupted;
+	UPROPERTY(Transient)
+	UAudioComponent* CurrentCastSound;
 
 };

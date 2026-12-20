@@ -251,6 +251,7 @@ void UPlayerAbilityComponent::StopLeap()
 void UPlayerAbilityComponent::ApplyLeapImpact()
 {
 	const FVector Feet = PlayerCharacter->GetActorLocation() - FVector(0, 0, PlayerCharacter->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	UGameplayStatics::PlaySoundAtLocation(this, SoundSpellSlam, Feet, 1.0f, 1.0f);
 	if (LeapImpactEffect) UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, LeapImpactEffect, Feet);
 	if (LeapLandingDustEffect)
 	{
@@ -292,6 +293,7 @@ void UPlayerAbilityComponent::ApplyAbilityEffectPoison()
 		Projectile->SetFlightEffects(PoisonHeadEffect, PoisonTrailEffect, FVector::OneVector);
 		Projectile->SetPuddleEffect(PoisonPuddleEffect);
 		Projectile->Launch(Velocity, PoisonSettings, true, PoisonMaterial, PoisonImpactEffect);
+		UGameplayStatics::PlaySoundAtLocation(this, SoundSpellPoison, Start, 1.0f, 1.0f);
 	}
 }
 
