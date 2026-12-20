@@ -195,6 +195,7 @@ void UProjectEgyptGameInstance::NewGame()
 void UProjectEgyptGameInstance::FinishNewGame()
 {
 	UGameplayStatics::DeleteGameInSlot(AutosaveSlotName, 0);
+	UGameplayStatics::DeleteGameInSlot(TEXT("Tutorial"), 0);
 	UGameplayStatics::OpenLevelBySoftObjectPtr(this, TSoftObjectPtr<UWorld>(NewGameLevel));
 }
 
