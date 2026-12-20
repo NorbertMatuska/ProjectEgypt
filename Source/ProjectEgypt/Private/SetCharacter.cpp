@@ -41,6 +41,8 @@
 #include "Materials/MaterialInterface.h"
 #include "PlayerPersistentState.h"
 #include "ProjectEgyptGameInstance.h"
+#include "LevelPortal.h"
+#include "EngineUtils.h"
 
 ASetCharacter::ASetCharacter()
 {
@@ -131,8 +133,27 @@ void ASetCharacter::BeginPlay()
 		if (GameInstance->ConsumePlayerState(State)) 
 		{
 			ApplyPersistentState(State);
+			if (State.bArriveAtPortal)
+			{
+				const FString CameFrom = State.Level.ToString();
+				for (TActorIterator<ALevelPortal> It(GetWorld()); It; ++It)
+				{
+					if (UWorld::RemovePIEPrefix(It->TargetLevel.ToString()) != CameFrom) continue;
+
+					const FRotator Facing(0.f, It->ArrivalPoint->GetComponentRotation().Yaw, 0.f);
+					TeleportTo(It->ArrivalPoint->GetComponentLocation(), Facing);
+					if (Controller) Controller->SetControlRotation(Facing);
+					break;
+				}
+			}
 		}
 		GameInstance->SavePlayer(this);
+	}
+
+	// every level starts from black now
+	if (APlayerCameraManager* CameraManager = UGameplayStatics::GetPlayerCameraManager(this, 0))
+	{
+		CameraManager->StartCameraFade(1.f, 0.f, FMath::Max(0.01f, LevelFadeInTime), FLinearColor::Black, true, false);
 	}
 }
 
