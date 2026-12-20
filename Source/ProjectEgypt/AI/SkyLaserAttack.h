@@ -62,6 +62,9 @@ private:
 	UPROPERTY()
 	TSubclassOf<UCameraShakeBase> CastCameraShake;
 
+	UPROPERTY(EditAnywhere, meta = (AllowPrivateAccess = "true"))
+	USoundBase* SoundSpellLaser;
+
 	TArray<TWeakObjectPtr<UCameraShakeBase>> ActiveCastShakes;
 
 	TWeakObjectPtr<APawn> Source;
