@@ -397,7 +397,7 @@ float ASnakeBoss::GetRecoveryDuration(float MinimumDuration, int32 CounterHits, 
 	{
 		for (int32 Index = 0; Index < FMath::Min(CounterHits, Combat->Combo.Num()); ++Index)
 		{
-			if (Combat->Combo[Index].Animation) SwingTime += Combat->Combo[Index].Animation->GetPlayLength();
+			SwingTime += Combat->GetComboStepDuration(Index);
 		}
 	}
 	return FMath::Max(FMath::Max(0.05f, MinimumDuration), SwingTime + FMath::Max(0.f, RecoveryInputAllowance) + FMath::Max(0.f, ApproachAllowance));

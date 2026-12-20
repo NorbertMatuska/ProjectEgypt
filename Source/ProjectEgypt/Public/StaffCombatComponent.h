@@ -54,6 +54,7 @@ public:
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 	void BindInput(UEnhancedInputComponent* Input);
 	FName GetAnimationSlot() const { return AnimationSlot; }
+	float GetComboStepDuration(int32 StepIndex) const;
 	UFUNCTION(BlueprintPure, Category = "Animation")
 	bool ShouldUseUpperBodyPose() const;
 	void SetMovementIntent(bool bWantsToMove);
@@ -99,6 +100,9 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Parry")
 	TObjectPtr<UAnimSequenceBase> ParryAnimation;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Parry")
+	TObjectPtr<UAnimSequenceBase> ParryDeflectAnimation;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Parry", meta = (ClampMin = "0.0", Units = "s"))
 	float PerfectParryWindow = 0.2f;
 
@@ -113,6 +117,9 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combo")
 	TArray<FStaffComboStep> Combo;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combo", meta = (ClampMin = "0.01"))
+	float ComboPlayRate = 2.f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Combo")
 	FName AnimationSlot = TEXT("DefaultSlot");
@@ -148,6 +155,8 @@ public:
 	FStaffHitEvent OnStaffHit;
 
 private:
+	void PlayGuardAnimation(UAnimSequenceBase* Animation, bool bHoldLastPose, float StartTime = 0.f);
+	void OnDeflectBlendingOut(UAnimMontage* Montage, bool bInterrupted);
 	bool StartStep(int32 StepIndex);
 	float GetStepProgress() const;
 	void FinishCombo(bool bStopAnimation, bool bAllowContinuation = false);

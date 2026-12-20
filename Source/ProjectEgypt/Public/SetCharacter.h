@@ -219,6 +219,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement|Dodge", meta = (ClampMin = "0.0", Units = "s"))
 	float DodgeRecoveryTime = 0.2f;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement|Dodge")
+	TObjectPtr<UAnimSequence> DodgeAnimation;
+
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Movement|Dodge")
 	bool bIsDodging = false;
 
@@ -369,6 +372,7 @@ private:
 	void TryJump();
 	void StartDodge();
 	void EndDodge();
+	void StopDodgeAnimation();
 	void ToggleLockOn();
 	void ClearLockOn();
 	void UpdateLockOn(float DeltaTime);
@@ -398,6 +402,8 @@ private:
 	double DodgeInvulnerableUntil = 0.0;
 	uint16 DodgeRootMotionSourceID = 0;
 	FTimerHandle DodgeTimerHandle;
+	UPROPERTY(Transient)
+	TObjectPtr<UAnimMontage> DodgeMontage;
 	FTimerHandle TestAttackTimerHandle;
 	FVector TestAttackOrigin = FVector::ZeroVector;
 	float LockOnObstructedTime = 0.f;
