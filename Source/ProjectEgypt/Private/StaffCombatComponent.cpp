@@ -94,23 +94,38 @@ void UStaffCombatComponent::StartGuard()
 	PerfectParryExpiresAt = GetWorld()->GetTimeSeconds() + FMath::Max(0.f, PerfectParryWindow);
 	Character->RefreshMovementFacing();
 
-	UAnimInstance* Anim = Character->GetMesh()->GetAnimInstance();
-	if (Anim && ParryAnimation)
-	{
-		GuardMontage = UAnimMontage::CreateSlotAnimationAsDynamicMontage(ParryAnimation, AnimationSlot,
-			AnimationBlendTime, AnimationBlendTime);
-		if (GuardMontage)
-		{
-			GuardMontage->bEnableAutoBlendOut = false;
-			if (Anim->Montage_Play(GuardMontage) <= 0.f)
-			{
-				GuardMontage = nullptr;
-			}
-		}
-	}
+	PlayGuardAnimation(ParryAnimation, true);
 	if (bShowCombatDebug && GEngine)
 	{
 		GEngine->AddOnScreenDebugMessage(7143, 1.f, FColor::Cyan, TEXT("Guard raised"));
+	}
+}
+
+void UStaffCombatComponent::PlayGuardAnimation(UAnimSequenceBase* Animation, bool bHoldLastPose, float StartTime)
+{
+	UAnimInstance* Anim = IsValid(Character) ? Character->GetMesh()->GetAnimInstance() : nullptr;
+	if (!Anim || !Animation) return;
+	UAnimMontage* Montage = UAnimMontage::CreateSlotAnimationAsDynamicMontage(Animation, AnimationSlot,
+		AnimationBlendTime, AnimationBlendTime);
+	if (!Montage) return;
+	Montage->bEnableAutoBlendOut = !bHoldLastPose;
+	if (Anim->Montage_Play(Montage, 1.f, EMontagePlayReturnType::MontageLength, StartTime) <= 0.f) return;
+	GuardMontage = Montage;
+	if (!bHoldLastPose)
+	{
+		FOnMontageBlendingOutStarted BlendOut;
+		BlendOut.BindUObject(this, &UStaffCombatComponent::OnDeflectBlendingOut);
+		Anim->Montage_SetBlendingOutDelegate(BlendOut, Montage);
+	}
+}
+
+void UStaffCombatComponent::OnDeflectBlendingOut(UAnimMontage* Montage, bool bInterrupted)
+{
+	if (!bInterrupted && bIsGuarding && Montage == GuardMontage && ParryAnimation &&
+		IsValid(Character) && !Character->IsDead())
+	{
+		// resume the raised pose without replaying the guard entrance
+		PlayGuardAnimation(ParryAnimation, true, FMath::Max(0.f, ParryAnimation->GetPlayLength() - UE_KINDA_SMALL_NUMBER));
 	}
 }
 
@@ -172,6 +187,7 @@ EStaffDefenseResult UStaffCombatComponent::ResolveIncomingAttack(const FVector& 
 	}
 	if (Result != EStaffDefenseResult::Unblocked)
 	{
+		PlayGuardAnimation(ParryDeflectAnimation, false);
 		SpawnImpactSparks(GetIncomingImpactLocation(AttackDirection));
 	}
 	OnDefenseResolved.Broadcast(Result, Attacker);
@@ -257,7 +273,7 @@ bool UStaffCombatComponent::StartStep(int32 StepIndex)
 	const FStaffComboStep& Step = Combo[StepIndex];
 	Anim->SetRootMotionMode(ERootMotionMode::RootMotionFromMontagesOnly);
 	UAnimMontage* Montage = Anim->PlaySlotAnimationAsDynamicMontage(Step.Animation, AnimationSlot,
-		AnimationBlendTime, AnimationBlendTime, 1.f, 1);
+		AnimationBlendTime, AnimationBlendTime, FMath::Max(0.01f, ComboPlayRate), 1);
 	if (!Montage)
 	{
 		UE_LOG(LogTemp, Error, TEXT("Could not play staff combo hit %d."), StepIndex + 1);
@@ -279,6 +295,13 @@ bool UStaffCombatComponent::StartStep(int32 StepIndex)
 	return true;
 }
 
+float UStaffCombatComponent::GetComboStepDuration(int32 StepIndex) const
+{
+	if (!Combo.IsValidIndex(StepIndex) || !Combo[StepIndex].Animation) return 0.f;
+	const UAnimSequenceBase* Animation = Combo[StepIndex].Animation;
+	return Animation->GetPlayLength() / FMath::Max(0.01f, FMath::Abs(Animation->RateScale) * ComboPlayRate);
+}
+
 float UStaffCombatComponent::GetStepProgress() const
 {
 	if (!IsValid(Character) || !ActiveMontage || !Combo.IsValidIndex(ComboHit - 1))
@@ -286,7 +309,7 @@ float UStaffCombatComponent::GetStepProgress() const
 		return 0.f;
 	}
 	const UAnimInstance* Anim = Character->GetMesh()->GetAnimInstance();
-	const float Length = Combo[ComboHit - 1].Animation->GetPlayLength();
+	const float Length = ActiveMontage->GetPlayLength();
 	return Anim && Length > UE_SMALL_NUMBER ? Anim->Montage_GetPosition(ActiveMontage) / Length : 0.f;
 }
 

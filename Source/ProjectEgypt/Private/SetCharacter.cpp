@@ -165,6 +165,7 @@ void ASetCharacter::OnConstruction(const FTransform& Transform)
 
 void ASetCharacter::EndPlay(const EEndPlayReason::Type Reason)
 {
+	StopDodgeAnimation();
 	StopDeathPresentation();
 	StopPoisonFlash();
 	ResetExecuteCamera();
@@ -184,6 +185,7 @@ void ASetCharacter::Tick(float DeltaTime)
 
 void ASetCharacter::UnPossessed()
 {
+	StopDodgeAnimation();
 	StopDeathPresentation();
 	StopPoisonFlash();
 	ResetExecuteCamera();
@@ -374,6 +376,7 @@ void ASetCharacter::StartHitReaction()
 		return;
 	}
 	bIsHitReacting = true;
+	StopDodgeAnimation();
 	StaffCombat->StopGuard();
 	StaffCombat->CancelAttack();
 	PlayerAbilityComponent->InterruptCurrentAbility();
@@ -421,6 +424,7 @@ void ASetCharacter::Die()
 		return;
 	}
 	bIsDead = true;
+	StopDodgeAnimation();
 	HealthComponent->PlayDeathSound();
 	EndHitReaction();
 	SetCanBeDamaged(false);
@@ -492,6 +496,7 @@ void ASetCharacter::PrepareForStaffAttack()
 
 void ASetCharacter::PrepareForLeapAbility()
 {
+	StopDodgeAnimation();
 	PrepareForStaffAttack();
 	EndDodge();
 	DodgeInvulnerableUntil = 0.f;
@@ -753,6 +758,7 @@ void ASetCharacter::TryJump()
 	{
 		StaffCombat->StopGuard();
 		StaffCombat->CancelAttack();
+		StopDodgeAnimation();
 		Jump();
 	}
 }
@@ -798,6 +804,16 @@ void ASetCharacter::StartDodge()
 
 	StopJumping();
 	bIsDodging = true;
+	StopDodgeAnimation();
+	if (UAnimInstance* Anim = GetMesh()->GetAnimInstance(); Anim && DodgeAnimation)
+	{
+		SetActorRotation(DodgeDirection.Rotation());
+		// the roll finishes during recovery; movement and invulnerability keep their own timings
+		const float VisualDuration = DodgeDuration + FMath::Max(0.f, DodgeRecoveryTime);
+		const float PlayRate = DodgeAnimation->GetPlayLength() / VisualDuration;
+		DodgeMontage = Anim->PlaySlotAnimationAsDynamicMontage(DodgeAnimation, StaffCombat->GetAnimationSlot(),
+			0.04f, 0.06f, PlayRate, 1);
+	}
 	DodgeInvulnerableUntil = World->GetTimeSeconds() + DodgeDuration + FMath::Max(0.f, DodgeInvulnerabilityGraceTime);
 	RefreshMovementFacing();
 	NextDodgeAllowedTime = World->GetTimeSeconds() + DodgeDuration + FMath::Max(0.f, DodgeRecoveryTime);
@@ -836,6 +852,18 @@ void ASetCharacter::EndDodge()
 
 	Movement->Velocity = Movement->Velocity.GetClampedToMaxSize2D(ExitSpeed);
 	Movement->Velocity.Z = FMath::Min<FVector::FReal>(Movement->Velocity.Z, ExitSpeed);
+}
+
+void ASetCharacter::StopDodgeAnimation()
+{
+	if (DodgeMontage)
+	{
+		if (UAnimInstance* Anim = GetMesh()->GetAnimInstance())
+		{
+			Anim->Montage_Stop(0.06f, DodgeMontage);
+		}
+		DodgeMontage = nullptr;
+	}
 }
 
 void ASetCharacter::Move(const FInputActionValue& Value)
